@@ -45,6 +45,40 @@ description: Export a review's verified, selected coordinates as a NiMADS studys
    corrector, and where the maps are. Mention any target that was skipped for too
    few studies.
 
+4. **Write the report page:**
+   ```bash
+   PYTHON SKILLS/cbma-nimare/scripts/report.py REVIEW
+   ```
+   It writes `REVIEW/results/report.html`, one self-contained page:
+   - **The flow of studies,** stage by stage, with what was excluded and what was
+     unavailable (and, in a records review, how many studies were judged from
+     NeuroStore's records and why the others had none).
+   - **Each target's map** in NiiVue over the MNI152 template, as Neurosynth Compose
+     shows maps: the FDR-corrected z map, thresholded at its lowest significant z
+     (corrected p < .05), with the uncorrected z map one click away, a threshold
+     slider, cluster outlines and a crosshair readout.
+   - **The significant clusters,** each a link to its peak, and **the studies and
+     analyses** in each map.
+   - **The method:** the search, the protocol version, the judges' model, every
+     criterion, and NiMARE's description of the analysis.
+
+   Everything is embedded (about 1 MB plus the maps); the only external file is
+   NiiVue 0.46.0 from cdn.jsdelivr.net, so the page needs a connection the first time
+   it opens and a browser with WebGL 2.
+
+5. **Show it to the user.**
+   - **With an artifact tool** (in Claude, the Artifact tool), publish it as an
+     artifact, so the user gets a private link they can open anywhere and share when
+     they choose. Write the artifact form, then publish that file:
+     ```bash
+     PYTHON SKILLS/cbma-nimare/scripts/report.py REVIEW --artifact
+     ```
+     It writes `REVIEW/results/report_artifact.html`: the same page without the
+     document wrapper, which the Artifact tool adds. Give it a one-sentence
+     description, such as the review's question and its maps.
+   - **Otherwise,** open `results/report.html` in the user's browser, or give them
+     its path.
+
 ## Checks before interpreting results
 
 - **Mixed spaces:** if a target mixes MNI and Talairach, confirm NiMARE's space

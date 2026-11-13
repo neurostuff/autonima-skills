@@ -533,6 +533,12 @@ A stage runner does these and reports them. Without one, do them yourself.
 Report the final `results/prisma.json` counts to the user. Name every stage where
 items remain pending or unavailable, and list the files under `results/`.
 
+**Then show the results page,** `cbma-nimare` step 4: the maps in a viewer, their
+clusters, the studies in each map, and the method, in one page. Publish it as an
+artifact where you have an artifact tool (`report.py --artifact`); otherwise open
+`results/report.html`. Don't write a report page of your own: this one is built from
+the review's records, so its counts and maps are the review's.
+
 **Then offer the review page** (see "The review page"), and say what it is for: checking
 what each map was built from, and auditing a sample of the judges' decisions.
 - **Point the user at the Overview's "Worth a look" list and its three "What decided"
@@ -560,7 +566,7 @@ work/<stage>/batch_*.json   batches waiting for judges; judge_responses/ per att
 decisions/<stage>.jsonl     accepted decisions (append-only; the ledger writes these)
 analyses/<pmid>.json        accepted, verified coordinate extractions
 pilot/                      the user's review: feedback.jsonl, criterion_notes.jsonl, findings.md
-results/                    prisma.json, criteria.json, nimads/, meta/
+results/                    prisma.json, criteria.json, nimads/, meta/, report.html
 ```
 
 ## Appendix: fallback without a judge CLI

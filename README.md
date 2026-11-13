@@ -126,7 +126,7 @@ with `--harness codex`.
 | [`screen-and-select`](skills/screen-and-select/SKILL.md) | full-text screening and analysis selection in one pass (records mode) |
 | [`extract-coordinates`](skills/extract-coordinates/SKILL.md) | table → analyses → points, using autonima's analysis-boundary rules |
 | [`select-analyses`](skills/select-analyses/SKILL.md) | analysis × target inclusion decisions |
-| [`cbma-nimare`](skills/cbma-nimare/SKILL.md) | NiMADS export and NiMARE meta-analysis |
+| [`cbma-nimare`](skills/cbma-nimare/SKILL.md) | NiMADS export, NiMARE meta-analysis, and the results page with each map in NiiVue |
 
 | Agent | Role | Effort |
 |---|---|---|
