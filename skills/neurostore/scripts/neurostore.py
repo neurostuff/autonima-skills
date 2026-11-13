@@ -19,6 +19,16 @@ version: the first, in `sources` order, that has coordinates, keeping analyses w
 study used is frozen in neurostore/analyses.json and reused on later runs, because NeuroStore
 updates its parses in place. With `extraction.neurostore.snapshot`, records come from a frozen
 snapshot (this script's, or autonima's outputs/neurostore_analyses.json) and nothing is fetched.
+
+When the review reads NeuroStore's records instead of full text (a `type: neurostore` entry in
+`fulltext.sources`), `records` also fetches the features NeuroStore extracted for those analyses
+(the analysis query), frozen in neurostore/features.json, and writes each study's record,
+neurostore/records/<pmid>.md: its title and abstract, then each analysis, named by the id
+selection uses, with its features. Each analysis's own block also goes into the records file as
+its `document`, which import-analyses makes the analysis's description, so selection judges read
+the features too. neurostore/text_records.json says which studies have a record and why the
+others have none. With the source's `snapshot`, features come from a frozen file (this script's
+neurostore/features.json, or autonima's outputs/neurostore_features.json).
 """
 
 from __future__ import annotations
@@ -43,6 +53,7 @@ from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import features as features_mod  # noqa: E402
 import translate  # noqa: E402
 
 API = "https://neurostore.org/api"
@@ -88,29 +99,54 @@ class Client:
         self.base_url, self.timeout, self.retries, self.delay = base_url.rstrip("/"), timeout, retries, delay
         self.n_requests = 0
 
-    def _open(self, url: str) -> bytes:
-        req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "autonima-skills"})
+    def _open(self, url: str, body: Optional[bytes] = None) -> bytes:
+        headers = {"Accept": "application/json", "User-Agent": "autonima-skills"}
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(url, data=body, headers=headers)
         with urllib.request.urlopen(req, timeout=self.timeout) as resp:
             return resp.read()
 
     def get(self, path: str, params: Optional[dict] = None) -> Optional[dict]:
         url = f"{self.base_url}/{path.lstrip('/')}" + (f"?{urllib.parse.urlencode(params)}" if params else "")
+        return self._request(url)
+
+    def post(self, path: str, body: dict) -> Optional[dict]:
+        return self._request(f"{self.base_url}/{path.lstrip('/')}", json.dumps(body).encode())
+
+    def analysis_features(self, base_study_ids: List[str]) -> List[dict]:
+        """Every analysis with features that these papers have: an empty analysis query restricted to
+        the papers, listed in one response. Each result is {study, base_study, analyses: [{id, name,
+        features}]}; a paper without features is absent. Checked against the count NeuroStore reports."""
+        if not base_study_ids:
+            return []
+        data = self.post("analysis-queries/", {"query": {}, "base_study_ids": sorted(set(base_study_ids)),
+                                                "paginate": False, "detail": "features"})
+        if data is None:
+            raise NeuroStoreError("analysis-queries returned 404")
+        results = data.get("results") or []
+        reported = (data.get("metadata") or {}).get("total_count")
+        if reported is not None and reported != len(results):
+            raise NeuroStoreError(f"the analysis query listed {len(results)} studies but reported {reported}")
+        return results
+
+    def _request(self, url: str, body: Optional[bytes] = None) -> Optional[dict]:
         last = None
         for attempt in range(self.retries):
             self.n_requests += 1
             try:
-                return json.loads(self._open(url))
+                return json.loads(self._open(url) if body is None else self._open(url, body))
             except urllib.error.HTTPError as exc:
                 if exc.code == 404:
                     return None
                 if exc.code < 500 and exc.code != 429:
-                    raise NeuroStoreError(f"GET {url} returned {exc.code}") from exc
+                    raise NeuroStoreError(f"{'POST' if body else 'GET'} {url} returned {exc.code}") from exc
                 last = exc
             except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
                 last = exc
             if attempt + 1 < self.retries:
                 time.sleep(self.delay * (attempt + 1))
-        raise NeuroStoreError(f"GET {url} failed after {self.retries} attempts: {last}")
+        raise NeuroStoreError(f"{'POST' if body else 'GET'} {url} failed after {self.retries} attempts: {last}")
 
     def count(self, query: str, full_text: bool, data_type: Optional[str], year_min: Optional[int],
               year_max: Optional[int]) -> Optional[int]:
@@ -393,14 +429,113 @@ def fetch_record(client: Client, pmid: str, sources: List[str], roles: List[str]
             "sources_seen": sorted(s for s in versions if s)}
 
 
-def to_records_file(record: dict) -> dict:
+def to_records_file(record: dict, documents: Optional[Dict[str, str]] = None) -> dict:
     """The records format `ledger.py import-analyses` reads. The key is NeuroStore's analysis id, so
-    every imported analysis can be traced, and later pushed, back to it."""
+    every imported analysis can be traced, and later pushed, back to it. `documents`, by key, are the
+    analyses' blocks from the study's NeuroStore record; only reviews that read records pass them, so
+    every other review's records file, and its analyses, stay as they were."""
+    analyses = []
+    for i, a in enumerate(record.get("analyses") or []):
+        key = a.get("neurostore_id") or f"a{i + 1}"
+        entry = {"key": key, "name": a.get("name"), "description": a.get("description"),
+                 "table_id": a.get("table_label") or a.get("table_id"), "points": a["points"]}
+        if documents and documents.get(str(key)):
+            entry["document"] = documents[str(key)]
+        analyses.append(entry)
     return {"neurostore": {k: record.get(k) for k in ("base_study_id", "version_id", "source", "version_updated_at")},
-            "analyses": [{"key": a.get("neurostore_id") or f"a{i + 1}", "name": a.get("name"),
-                          "description": a.get("description"),
-                          "table_id": a.get("table_label") or a.get("table_id"), "points": a["points"]}
-                         for i, a in enumerate(record.get("analyses") or [])]}
+            "analyses": analyses}
+
+
+def text_records_source(spec: dict) -> Optional[dict]:
+    """The `fulltext.sources` entry that makes judges read NeuroStore's records, or None."""
+    for source in (spec.get("fulltext") or {}).get("sources") or []:
+        if isinstance(source, dict) and source.get("type") == "neurostore":
+            return source
+    return None
+
+
+TEXT_RECORDS_FILE = "text_records.json"
+
+
+def build_text_records(review: Path, spec: dict, pmids: List[str], studies: Dict[str, dict],
+                       client: Optional[Client]) -> Tuple[Dict[str, Dict[str, str]], dict]:
+    """Each study's NeuroStore record, neurostore/records/<pmid>.md, and its analyses' blocks by key.
+
+    A study has a record when it has analyses and NeuroStore has features for at least one of them;
+    every other study is listed in text_records.json with the reason, and the full-text source
+    `neurostore` reports it as not found, so the next source in fulltext.sources (if any) is tried.
+    """
+    source = text_records_source(spec) or {}
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "cbma-review" / "scripts"))
+    import ledger  # noqa: E402
+    meta = {p: r for p, r in ledger.Review(review).records.items()}
+    folder = review / "neurostore"
+    if source.get("snapshot"):
+        snap = features_mod.FeatureSnapshot.frozen(_resolve(review, source["snapshot"]))
+        fetch = None
+    else:
+        snap = features_mod.FeatureSnapshot(folder / "features.json", (client.base_url if client else API))
+        fetch = snap.ensure
+    papers = {r["base_study_id"] for r in (studies.get(p) for p in pmids)
+              if r and r.get("analyses") and r.get("base_study_id")}
+    stats = {"fetched": 0, "reused": len(papers), "failed": 0, "errors": []}
+    if fetch is not None:
+        client = client or Client()
+        stats = fetch(client.analysis_features, papers)
+    records = folder / "records"
+    status: Dict[str, dict] = {}
+    documents: Dict[str, Dict[str, str]] = {}
+    for p in pmids:
+        target = records / f"{p}.md"
+        rec = studies.get(p)
+        reason = detail = None
+        if not rec or not rec.get("analyses"):
+            reason = (rec or {}).get("unavailable", "fetch_failed")
+            detail = "no NeuroStore analyses with coordinates"
+        elif not snap.fetched(rec.get("base_study_id")):
+            reason = "not_in_features_snapshot" if fetch is None else "features_fetch_failed"
+        else:
+            by_analysis = snap.for_study(rec["base_study_id"], rec["version_id"])
+            if not any(str(a.get("neurostore_id")) in by_analysis for a in rec["analyses"]):
+                others = snap.other_studies(rec["base_study_id"], rec["version_id"])
+                reason = "features_for_other_version" if others else "no_features"
+                if others:
+                    detail = f"coordinates from {rec.get('source')} version {rec['version_id']}; features for {', '.join(others)}"
+        if reason:
+            target.unlink(missing_ok=True)
+            status[p] = {"status": "unavailable", "reason": reason, **({"detail": detail} if detail else {})}
+            continue
+        rendered, blocks = [], {}
+        for a in rec["analyses"]:
+            key = str(a.get("neurostore_id"))
+            found = by_analysis.get(key)
+            table = f"Table {a['table_label']}" if a.get("table_label") else None
+            lines = features_mod.analysis_lines(found.get("features") if found else None, len(a["points"]), table)
+            name = a.get("name") or (found or {}).get("name")
+            rendered.append((f"{p}-{key}", name, lines))
+            blocks[key] = features_mod.analysis_block(f"{p}-{key}", name, lines)
+        r = meta.get(p) or {}
+        text = features_mod.render_record(r.get("title"), r.get("abstract"), rendered)
+        records.mkdir(parents=True, exist_ok=True)
+        data = text.encode("utf-8")
+        if not (target.exists() and target.read_bytes() == data):
+            target.write_bytes(data)
+        documents[p] = blocks
+        status[p] = {"status": "ready", "sha256": hashlib.sha256(data).hexdigest(),
+                     "analyses_with_features": sum(str(a.get("neurostore_id")) in by_analysis for a in rec["analyses"]),
+                     "analyses": len(rec["analyses"])}
+    (folder / TEXT_RECORDS_FILE).write_text(json.dumps({
+        "record_format": features_mod.RECORD_FORMAT,
+        "features": {"snapshot": source.get("snapshot"), "base_url": snap.base_url},
+        "studies": status}, indent=1))
+    if stats.get("failed"):
+        print(f"WARNING: features for {stats['failed']} papers could not be fetched; their studies have no "
+              f"record yet; run again. First: {stats['errors'][0]}", file=sys.stderr)
+    report = {"ready": sum(s["status"] == "ready" for s in status.values()),
+              "unavailable": dict(Counter(s["reason"] for s in status.values() if s["status"] != "ready")),
+              "features": {k: v for k, v in stats.items() if k != "errors"},
+              "records": str(records)}
+    return documents, report
 
 
 def needed_pmids(review: Path) -> List[str]:
@@ -448,6 +583,9 @@ def cmd_records(review: Path, client: Optional[Client] = None, pmids: Optional[I
     _atomic_write(snap_path, json.dumps({"schema": SNAPSHOT_SCHEMA, "options": options, "studies": studies}, indent=1))
     records = folder / "records"
     records.mkdir(exist_ok=True)
+    documents, text_report = {}, None
+    if text_records_source(spec) is not None:
+        documents, text_report = build_text_records(review, spec, pmids, studies, client)
     by_source, unavailable = Counter(), Counter()
     with (folder / "unavailable.csv").open("w", newline="") as fh:
         writer = csv.writer(fh)
@@ -456,15 +594,18 @@ def cmd_records(review: Path, client: Optional[Client] = None, pmids: Optional[I
             rec = studies.get(p)
             target = records / f"{p}.analyses.json"
             if rec and rec.get("analyses"):
-                _atomic_write(target, json.dumps(to_records_file(rec), indent=1))
+                _atomic_write(target, json.dumps(to_records_file(rec, documents.get(p)), indent=1))
                 by_source[rec.get("source")] += 1
             else:
                 target.unlink(missing_ok=True)
                 reason = (rec or {}).get("unavailable", "fetch_failed")
                 unavailable[reason] += 1
                 writer.writerow([p, reason, ";".join((rec or {}).get("sources_seen") or [])])
-    return {"studies": len(pmids), "with_analyses": sum(by_source.values()), "by_source": dict(by_source),
-            "unavailable": dict(unavailable), "frozen_from": opts["snapshot"], "records": str(records)}
+    report = {"studies": len(pmids), "with_analyses": sum(by_source.values()), "by_source": dict(by_source),
+              "unavailable": dict(unavailable), "frozen_from": opts["snapshot"], "records": str(records)}
+    if text_report is not None:
+        report["text_records"] = text_report
+    return report
 
 
 def main(argv: Optional[Iterable[str]] = None) -> int:

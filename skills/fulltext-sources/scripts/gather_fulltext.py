@@ -21,6 +21,13 @@ kept and marked incomplete.
           # sidecar: identifiers.json    # for id_from: sidecar, a JSON file next to the article
           # sidecar_key: pmid
           format: auto                   # auto | html | jats | elsevier | text
+        - type: neurostore               # NeuroStore's record of the study instead of the article:
+                                         # each analysis with the features NeuroStore extracted.
+                                         # Built by `neurostore.py records`; must come first.
+
+With `type: neurostore` first, a study NeuroStore has a record for is judged from it, and a study
+without one (no features, or no analyses) falls through to the sources after it: list none to
+review only the studies with records, or PMC and local folders to read the others' articles.
 
 Writes docs/<pmid>/ (see docnorm.py) and fulltext/index.jsonl, one line per PMID:
     {pmid, status: available|incomplete|unavailable, source, attempts: [...], ...}
@@ -233,6 +240,31 @@ class LocalSource:
                 "other_files": [str(p) for p in paths if p != path]}
 
 
+class NeuroStoreRecordSource:
+    """NeuroStore's record of each study, as `neurostore.py records` wrote it. Always complete: a
+    record is not an article, so docnorm's length check does not apply to it."""
+    name = "neurostore"
+
+    def __init__(self, review_dir: Path):
+        self.folder = review_dir / "neurostore"
+        index = self.folder / "text_records.json"
+        if not index.exists():
+            raise SystemExit("fulltext source neurostore: no records yet; run "
+                             "`neurostore.py records REVIEW` before gathering full texts")
+        self.studies = json.loads(index.read_text()).get("studies") or {}
+
+    def fetch(self, pmid: str) -> dict:
+        entry = self.studies.get(pmid)
+        if entry is None:
+            return {"result": "not_found", "reason": "not looked up by `neurostore.py records`; run it again"}
+        if entry.get("status") != "ready":
+            reason = entry.get("reason") or "no record"
+            return {"result": "not_found",
+                    "reason": f"no NeuroStore record: {reason}" + (f" ({entry['detail']})" if entry.get("detail") else "")}
+        path = self.folder / "records" / f"{pmid}.md"
+        return {"result": "file", "raw": path.read_bytes(), "format": "neurostore", "origin": str(path)}
+
+
 def load_spec(review_dir: Path) -> dict:
     try:
         import yaml  # type: ignore
@@ -256,12 +288,14 @@ def build_sources(spec: dict, review_dir: Path, records: Dict[str, dict], http: 
         if s.get("type") == "pmc":
             sources.append(PMCSource(review_dir, records, http=http, api_key=os.environ.get("NCBI_API_KEY"),
                                      email=(spec.get("search") or {}).get("email")))
+        elif s.get("type") == "neurostore":
+            sources.append(NeuroStoreRecordSource(review_dir))
         elif s.get("type") == "local":
             if s.get("format") == "elsevier" and not docnorm.elsevier_available():
                 raise SystemExit(f"source {s.get('name') or s['path']}: {docnorm.ELSEVIER_INSTALL}")
             sources.append(LocalSource(s, review_dir, records))
         else:
-            raise SystemExit(f"unknown full-text source type {s.get('type')!r}; use pmc or local")
+            raise SystemExit(f"unknown full-text source type {s.get('type')!r}; use pmc, local or neurostore")
     return sources
 
 

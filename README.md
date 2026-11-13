@@ -52,7 +52,7 @@ Check it with `claude auth status`. Before a review starts, `ledger.py check REV
 confirms everything the review will need: the packages, and the judge CLI and its login.
 
 **Network:** outbound access to `eutils.ncbi.nlm.nih.gov` for search and PMC, and to
-`neurostore.org` when a review uses NeuroStore.
+`neurostore.org` when a review uses NeuroStore (search, coordinates or records).
 
 ## Use
 
@@ -69,6 +69,11 @@ review with you first, in a few questions:
      tables.
    - **Hybrids:** for example, a PubMed search using NeuroStore's coordinates where a
      study has them.
+   - **NeuroStore's records instead of full text,** on the NeuroStore route: the judges
+     read NeuroStore's record of each study, each analysis with its extracted contrast,
+     task, scope, participants and design, instead of the article. No article is
+     retrieved. By default only studies NeuroStore has extracted features for are
+     reviewed; PMC and local folders can be listed after it for the rest.
 2. **The judges' model:** Sonnet by default, never the orchestrator's own model.
 3. **The scope and targets,** including whether a neighbouring paradigm belongs.
 
@@ -115,8 +120,8 @@ with `--harness codex`.
 |---|---|
 | [`cbma-review`](skills/cbma-review/SKILL.md) | orchestrator: stage order, rules, audit checklist; holds the ledger and the stage runner |
 | [`pubmed-search`](skills/pubmed-search/SKILL.md) | complete, de-duplicated PubMed search via E-utilities |
-| [`neurostore`](skills/neurostore/SKILL.md) | NeuroStore as the search index and as the source of extracted coordinates |
-| [`fulltext-sources`](skills/fulltext-sources/SKILL.md) | PMC open access plus any local folders of pre-downloaded articles |
+| [`neurostore`](skills/neurostore/SKILL.md) | NeuroStore as the search index, the source of extracted coordinates, and, optionally, the records judges read instead of full text |
+| [`fulltext-sources`](skills/fulltext-sources/SKILL.md) | PMC open access plus any local folders of pre-downloaded articles, or NeuroStore's records |
 | [`screen-studies`](skills/screen-studies/SKILL.md) | abstract and full-text screening against numbered criteria |
 | [`screen-and-select`](skills/screen-and-select/SKILL.md) | full-text screening and analysis selection in one pass (records mode) |
 | [`extract-coordinates`](skills/extract-coordinates/SKILL.md) | table → analyses → points, using autonima's analysis-boundary rules |

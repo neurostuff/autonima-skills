@@ -56,6 +56,10 @@ fulltext:
       id_from: filename         # filename | parent_dir | regex | sidecar
       id_kind: pmid             # pmid | doi | pmcid
       format: auto              # auto | html | jats | elsevier | text
+  # Instead of the articles: NeuroStore's record of each study (needs extraction.neurostore).
+  # sources:
+  #   - type: neurostore        # first; sources after it are read for studies without a record
+  #     snapshot: null          # optional: a frozen features file
 
 extraction:
   drop_unverified: true         # default true: export only points found in their table row
@@ -156,6 +160,18 @@ judge per study decides the full-text criteria and every analysis × target at o
 - **Hashes:** the full-text and selection decisions share one hash, over both criteria
   sets and the three skill files.
 
+### NeuroStore records instead of full text
+
+With `fulltext.sources: [{type: neurostore}]` (it needs `extraction.neurostore`),
+full-text screening and selection read NeuroStore's record of each study instead of its
+article: each analysis with the features NeuroStore extracted. `neurostore.py records`
+writes the records, before retrieval. Studies without one fall through to the sources
+listed after it, or are unavailable when there are none. The judges also get
+`neurostore/references/reading-records.md`, whose hash joins the full-text and selection
+criteria hashes in these reviews only. Combined mode pairs naturally with it: one judge
+per study reads the record and decides screening and selection. Details are in the
+`neurostore` skill, "Records instead of full text".
+
 ## Criteria versus instructions
 
 A criterion gets an ID and a state (`met`, `not_met` or `unclear`) for every item,
@@ -178,6 +194,8 @@ Every decision stores two hashes, and it stays valid only while both still match
 | an abstract criterion | abstract decisions (full-text IDs are unaffected: IDs are per stage) |
 | a full-text criterion | full-text decisions |
 | a full-text source, or re-gathering yields a different text | that study's full-text decision and extraction |
+| reading NeuroStore records (adding or removing the `neurostore` source), or `reading-records.md` | full-text and selection decisions |
+| a study's NeuroStore record (its features, fetched again after deleting `neurostore/features.json`) | that study's full-text decision, and its selection decisions once re-imported |
 | a target's criteria or instructions | selection decisions |
 | a skill file under `SKILLS/` | every decision of the stages that skill instructs |
 

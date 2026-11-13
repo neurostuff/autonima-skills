@@ -1,20 +1,25 @@
 ---
 name: neurostore
-description: Use NeuroStore (neurostore.org, the index behind Neurosynth Compose) as a review's search index and as the source of each study's activation coordinates, instead of searching all of PubMed and extracting coordinates from tables with judges. Use when review.yaml sets search.neurostore or extraction.neurostore, when the user wants to search NeuroStore or use its extracted coordinates, or to run the search or records step of such a review.
+description: Use NeuroStore (neurostore.org, the index behind Neurosynth Compose) as a review's search index, as the source of each study's activation coordinates, and as what the judges read, instead of searching all of PubMed, extracting coordinates from tables with judges, and screening each article's full text. Use when review.yaml sets search.neurostore, extraction.neurostore or a fulltext source of type neurostore, when the user wants to search NeuroStore, use its extracted coordinates or have judges read its extracted records, or to run the search or records step of such a review.
 ---
 
-# NeuroStore: search index and coordinates
+# NeuroStore: search index, coordinates and records
 
 NeuroStore indexes neuroimaging studies with the coordinates already extracted from
-them. A review can use it in two places, separately or together:
+them, and, for most, what its extraction pipeline found about each analysis: the
+contrast, task, whole brain or region of interest, participants and design. A review
+can use it in three places:
 
 | Setting in `review.yaml` | Replaces | Script |
 |---|---|---|
 | `search.neurostore` | the PubMed query | `neurostore.py search REVIEW` |
 | `extraction.neurostore` | judged coordinate extraction | `neurostore.py records REVIEW` |
+| `fulltext.sources: [{type: neurostore}]` | the article, for full-text screening and selection | `neurostore.py records REVIEW` |
 
-Full text is still needed for full-text screening and selection, because NeuroStore does
-not share it: retrieval is unchanged (`fulltext-sources`, including local folders).
+Without the third, full-text screening and selection read each article, which NeuroStore
+does not share: retrieval is unchanged (`fulltext-sources`, including local folders).
+With it, they read NeuroStore's record of the study instead (see "Records instead of full
+text" below).
 
 ```bash
 PYTHON SKILLS/neurostore/scripts/neurostore.py search  REVIEW
@@ -137,6 +142,74 @@ is kept in `neurostore/analyses.json` and reused on later runs. Changing `source
 `roles` fetches again. The imported analyses keep NeuroStore's analysis IDs
 (`<pmid>-<NeuroStore analysis id>`), and their points are marked `source`, since there
 is no table to verify them against.
+
+## Records instead of full text
+
+```yaml
+fulltext:
+  sources:
+    - type: neurostore           # NeuroStore's record of each study; needs extraction.neurostore
+      # snapshot: null           # a frozen features file to read instead of the API
+    # - type: pmc                # optional fallback: the article, for studies without a record
+extraction:
+  neurostore: {}
+```
+
+Full-text judges, and selection judges, then read each study's **NeuroStore record**
+instead of its article:
+- **What a record is:** the title and abstract, then each analysis NeuroStore has
+  coordinates for, named by the id selection uses (`<pmid>-<NeuroStore analysis id>`),
+  with one line per feature NeuroStore's extraction stated: the contrast and its sides,
+  the result kind, where the model was fit and where inference was done, thresholding,
+  regions, task, participants, medical condition, measure, design and coordinate space.
+  Lines every analysis shares are printed once. The rendering is autonima's
+  (`scripts/features.py`), so autonima and a review read the same record.
+- **Each analysis's own block** becomes its description at `import-analyses`, so
+  selection judges an analysis from its features.
+- **How judges read it:** `references/reading-records.md`, which the judges get beside
+  their stage skill. The main rule: a criterion the record says nothing about, and
+  nothing in it contradicts, is `met` with the reason saying so, because a record states
+  less than an article. It is part of the full-text and selection criteria hashes in
+  these reviews only.
+
+**Order:** run `records` after abstract screening and **before** retrieval, since the
+`neurostore` source serves the records it writes:
+1. `neurostore.py records REVIEW`
+2. `ledger.py needs-fulltext REVIEW`, then `gather_fulltext.py` (`fulltext-sources`)
+3. combined mode: `ledger.py import-analyses REVIEW`, then the full-text stage;
+   otherwise the full-text stage, `import-analyses`, then selection.
+
+**Which studies get a record:** those with NeuroStore analyses and features for at least
+one of them. `neurostore/text_records.json` lists the others, with the reason:
+- `no_features`: NeuroStore has the coordinates but no extracted features;
+- `features_for_other_version`: the features describe another version of the study than
+  the one the coordinates came from;
+- the extraction reasons above (`not_in_neurostore`, `no_coordinates`, ...), for studies
+  without analyses;
+- `features_fetch_failed`: the analysis query failed, so `records` fetches it again next
+  run;
+- `not_in_features_snapshot`: with a features snapshot, the study is not in it.
+
+**Studies without a record** fall through to the next source in `fulltext.sources`:
+- **With `type: neurostore` alone, the default,** they are unavailable at retrieval,
+  reported in PRISMA as not retrieved, never excluded. `status` counts them by reason
+  (`fulltext_retrieval.without_neurostore_record`).
+- **With PMC or local folders after it,** they are read from their articles instead, and
+  judged by the stage skill's rules for articles. Their coordinates still come from
+  NeuroStore, or, for a study without NeuroStore analyses, from judged extraction when
+  `extraction.neurostore.fallback: judged` is set.
+
+**What it costs and gives.** Measured in autonima, which renders the same records, over
+NeuroMetaBench's nine meta-analyses (combined mode, studies with features only): the maps
+matched those from full text (mean r² 0.52 against 0.51), with about 12% fewer of the
+benchmark's studies selected, 41% of that loss from studies without features, and 37%
+fewer judge calls. It has not been measured in this package.
+
+**Frozen once fetched.** The features are kept in `neurostore/features.json`, in
+autonima's snapshot format, and reused on later runs. The source's `snapshot` reads a
+frozen file instead: this script's, or autonima's `outputs/neurostore_features.json`, for
+a comparison with an autonima run. Each record is part of its study's full-text input
+hash, so a study's decisions re-open only when its record changes.
 
 ## Snapshots, for comparisons
 

@@ -184,6 +184,7 @@ _ALLOWED = {
     "screening": {"abstract", "fulltext"},
     "screening.stage": {"inclusion", "exclusion", "instructions", "select_analyses", "objective", "text"},
     "fulltext": {"sources"},
+    "fulltext.neurostore": {"type", "snapshot"},
     "extraction": {"drop_unverified", "instructions", "records", "neurostore"},
     "extraction.neurostore": {"sources", "roles", "snapshot", "fallback"},
     "selection": {"global", "targets", "instructions", "text"},
@@ -206,6 +207,23 @@ def records_source(spec: dict) -> Optional[str]:
     if "neurostore" in ext:
         return "neurostore/records"
     return ext.get("records")
+
+
+# What full-text and selection judges read for a study NeuroStore has a record of, instead of the
+# article (fulltext.sources: [{type: neurostore}, ...]). Its text enters both stages' criteria hash,
+# and reaches the judges, only in reviews that read records, so every other review keeps its hashes.
+RECORD_GUIDANCE = "neurostore/references/reading-records.md"
+
+
+def text_records(spec: dict) -> bool:
+    """Whether full-text screening and selection read NeuroStore's records (a neurostore source)."""
+    return any(isinstance(s, dict) and s.get("type") == "neurostore"
+               for s in (spec.get("fulltext") or {}).get("sources") or [])
+
+
+def record_guidance_hash() -> str:
+    path = SKILLS_ROOT / RECORD_GUIDANCE
+    return sha(path.read_bytes()) if path.exists() else "no-guidance-file"
 
 
 def _check_keys(obj: dict, allowed_key: str, where: str) -> None:
@@ -265,6 +283,18 @@ def validate_spec(spec: dict) -> None:
     _check_keys(spec.get("fulltext") or {}, "fulltext", "fulltext")
     _check_keys(spec.get("extraction") or {}, "extraction", "extraction")
     ext = spec.get("extraction") or {}
+    sources = (spec.get("fulltext") or {}).get("sources") or []
+    ns_sources = [i for i, s in enumerate(sources) if isinstance(s, dict) and s.get("type") == "neurostore"]
+    if ns_sources:
+        # A record describes the analyses of the NeuroStore version extraction.neurostore imports, so
+        # the two must come together; and a record is what the judge should read wherever there is one.
+        if "neurostore" not in ext:
+            raise LedgerError("fulltext.sources type neurostore needs extraction.neurostore: a NeuroStore record "
+                              "describes the analyses NeuroStore supplies")
+        if ns_sources != [0]:
+            raise LedgerError("fulltext.sources: list type neurostore once, first; the sources after it are read "
+                              "for the studies NeuroStore has no record for")
+        _check_keys(sources[0], "fulltext.neurostore", "fulltext.sources[0]")
     if "neurostore" in ext:
         ns = ext["neurostore"] or {}
         _check_keys(ns, "extraction.neurostore", "extraction.neurostore")
@@ -318,6 +348,8 @@ def stage_criteria(spec: dict, stage: str) -> dict:
         # full text). Unset, it is the review's, so existing hashes do not change.
         payload = {"objective": block.get("objective") or spec["objective"], "criteria": crit,
                    "instructions": block.get("instructions")}
+        if stage == "fulltext" and text_records(spec):
+            payload["record_guidance"] = record_guidance_hash()
     elif stage == "extraction":
         crit = {}
         ext = spec.get("extraction") or {}
@@ -340,6 +372,8 @@ def stage_criteria(spec: dict, stage: str) -> dict:
                 targets[t["name"]]["instructions"] = t["instructions"]
         payload = {"objective": spec["objective"], "global": crit, "targets": targets,
                    "instructions": sel.get("instructions")}
+        if text_records(spec):
+            payload["record_guidance"] = record_guidance_hash()
     else:
         raise LedgerError(f"unknown stage {stage}")
     payload["skill"] = skill_hash(stage)
@@ -582,8 +616,11 @@ def _selection_item(rv: Review, pmid: str, pending_only: bool = True,
     r = rv.records.get(pmid, {})
     d = rv.doc_dir(pmid)
     text_file = d / "text.md"
+    meta_path = d / "meta.json"
+    source = json.loads(meta_path.read_text()).get("source") if meta_path.exists() else None
     view_fields: Dict[str, Any] = {}
-    if with_view and rv.selection_view == "focused" and text_file.exists():
+    # A NeuroStore record has no Methods or Results to focus on: the judge reads it whole.
+    if with_view and rv.selection_view == "focused" and text_file.exists() and source != "neurostore":
         sel_path, info = trim.write_selection_text(d)
         text_file = sel_path
         view_fields = {"full_text_file": str(d / "text.md"), "text_view": info["view"],
@@ -602,7 +639,7 @@ def _selection_item(rv: Review, pmid: str, pending_only: bool = True,
     fields = ("analysis_id", "table_id", "table_label", "table_caption", "table_footer", "table_note",
               "name", "description", "n_points")
     return {"pmid": pmid, "title": r.get("title"), "abstract": r.get("abstract"),
-            "text_file": str(text_file), **view_fields,
+            "text_file": str(text_file), "source": source, **view_fields,
             "analyses": [{k: x.get(k) for k in fields if k in x or k in ("analysis_id", "table_id", "table_label",
                                                                          "table_caption", "name", "description", "n_points")}
                          for x in analyses]}
@@ -785,6 +822,9 @@ def cmd_batches(rv: Review, stage: str, size: int, limit: Optional[int], discard
             "_input_hashes": {p: rv.input_hash(stage, p) for p in chunk},
             "_protocol_version": version,
         }
+        if stage in ("fulltext", "selection") and text_records(rv.spec):
+            # The judge reads it beside the stage skill (single_response.py appends it).
+            batch["record_guidance"] = RECORD_GUIDANCE
         if stage == "selection":
             batch["targets"] = crit["payload"]["targets"]
             if selection_output_format(rv.root) == "compact":
@@ -1791,6 +1831,14 @@ def cmd_status(rv: Review, write: bool = True) -> dict:
     ft_status = Counter(rv.fulltext_index.get(p, {}).get("status", "not_gathered") for p in passed)
     ft_source = Counter(rv.fulltext_index[p]["source"] for p in passed
                         if rv.fulltext_index.get(p, {}).get("source"))
+    no_record = Counter()
+    if text_records(rv.spec):
+        # Why NeuroStore had no record of a study: read from its article instead (when fulltext.sources
+        # lists more), or unavailable. Never an exclusion.
+        records_index = rv.root / "neurostore" / "text_records.json"
+        studies = json.loads(records_index.read_text()).get("studies", {}) if records_index.exists() else {}
+        no_record = Counter(studies.get(p, {}).get("reason", "not_looked_up") for p in passed
+                            if studies.get(p, {}).get("status") != "ready")
     f_dec = rv.valid_decisions("fulltext")
     f = Counter(r["decision"] for r in f_dec.values())
     ungrounded = inexact = 0
@@ -1847,7 +1895,8 @@ def cmd_status(rv: Review, write: bool = True) -> dict:
         "abstract_screening": {"screened": sum(a.values()), "include": a["include"], "uncertain": a["uncertain"],
                                "exclude": a["exclude"], "pending": len(rv.pending("abstract"))},
         "fulltext_retrieval": {"sought": len(passed), **{k: v for k, v in ft_status.items()},
-                               "by_source": dict(ft_source)},
+                               "by_source": dict(ft_source),
+                               **({"without_neurostore_record": dict(no_record)} if text_records(rv.spec) else {})},
         "fulltext_screening": {"screened": sum(f.values()), "include": f["include"], "exclude": f["exclude"],
                                "text_incomplete": f["incomplete"], "pending": len(rv.pending("fulltext")),
                                "decisions_with_ungrounded_evidence": ungrounded,
@@ -1924,6 +1973,7 @@ def cmd_export(rv: Review, allow_pending: bool, include_table_only: bool) -> dic
         studies.append({
             "id": pmid, "pmid": pmid, "doi": r.get("doi"), "name": r.get("title"), "authors": ", ".join(r.get("authors") or []),
             "year": r.get("year"), "publication": r.get("journal"), "description": None,
+            # "neurostore": judged from NeuroStore's record of the study, not from the article.
             "metadata": {"fulltext_source": rv.fulltext_index.get(pmid, {}).get("source")},
             "analyses": nimads_analyses,
         })

@@ -36,6 +36,9 @@ screening:
 
 fulltext:
   sources:
+    # - type: neurostore       # NeuroStore route only: judges read NeuroStore's record of each study
+    #                          # instead of its article (needs extraction.neurostore); see the
+    #                          # neurostore skill. Sources after it serve studies without a record.
     - type: pmc
     # - type: local
     #   name: publisher_html

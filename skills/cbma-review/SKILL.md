@@ -17,7 +17,7 @@ stage has its own skill with the detailed instructions:
 |---|---|---|
 | 1. Search | `pubmed-search` (with `neurostore` first, when NeuroStore is the index) | scripts |
 | 2. Abstract screening | `screen-studies` | judges, in batches |
-| 3. Full-text retrieval | `fulltext-sources` | a script (PMC, then any local folders) |
+| 3. Full-text retrieval | `fulltext-sources` | a script (PMC, then any local folders; or NeuroStore's records) |
 | 4. Full-text screening | `screen-studies` | judges, in batches |
 | 5. Coordinate extraction | `extract-coordinates`, or `neurostore` records | judges, one study per batch; or a script |
 | 6. Analysis selection | `select-analyses` | judges, one study per batch |
@@ -80,7 +80,8 @@ default. Show those defaults as one short list the user can change in a single r
 Don't ask about each one. The list always states:
 - **the publication years:** "all years" unless the user named a range;
 - **the coordinate source:** NeuroStore's analyses on the NeuroStore route;
-- **the text the full-text judges read:** the full text (trimmed is an option, below);
+- **the text the full-text judges read:** the full text (trimmed, and on the NeuroStore
+  route NeuroStore's records, are options, below);
 - **full-text search:** off, with the record count it would give (NeuroStore route);
 - **the estimator and the corrector:** MKDA density with FDR, the package's default.
   Keep it, whatever is conventional in the field or the modality; offer ALE or
@@ -146,9 +147,23 @@ If `REVIEW/review.yaml` exists, run `LEDGER init REVIEW` and continue from
        search and no `extraction.neurostore`.
    - **Don't ask about the coordinate source on the NeuroStore route.** It is NeuroStore's
      analyses; state it in the draft's defaults.
+   - **On the NeuroStore route, offer NeuroStore's records instead of full text,** as a
+     variant in the same question: the judges read NeuroStore's record of each study (each
+     analysis with its extracted contrast, task, scope, participants and design) instead of
+     the article (`fulltext.sources: [{type: neurostore}]`), usually with combined mode
+     (`screening.fulltext.select_analyses: true`), one judge per study. State what it gives
+     and costs: no article is retrieved, so PMC coverage stops mattering, and judges read
+     much less; measured in autonima over NeuroMetaBench's nine meta-analyses, the maps
+     matched full text (mean r² 0.52 against 0.51) with about 12% fewer of the benchmark's
+     studies selected and 37% fewer judge calls. It is not measured in this package yet.
+     - **By default only studies with NeuroStore features are reviewed;** the rest are
+       reported unavailable. Say how to read the others' articles instead: list PMC (and
+       any local folders) after the `neurostore` source.
+     - Full text stays the default; offer records, never pick them silently.
    - **Full text** (`fulltext.sources`). On every route, full-text screening and selection
-     read each paper's text, so ask once whether the user has folders of downloaded
-     publisher HTML or XML to add after PMC open access.
+     read each paper's text, unless the user chose NeuroStore's records, so ask once whether
+     the user has folders of downloaded publisher HTML or XML to add after PMC open access
+     (with records, they serve only as the fallback).
      - **Say plainly what PMC alone covers,** which is often a minority of candidates. In
        the emotion regulation pilot, PMC gave usable text for 148 of 298 candidates. Of
        the 64 benchmark-included studies the search found, 45 had no usable PMC text.
@@ -243,8 +258,11 @@ A pilot runs every stage on a small sample, then reviews the decisions with the 
    amendment the pilot re-judges the same studies. Studies the user named (step 5) are
    judged first, up to half the sample.
    - about 40 abstracts (`--limit 40 --random`);
-   - retrieval for the ones that pass;
-   - about 8 full texts (`--limit 8 --random`);
+   - retrieval for the ones that pass (with NeuroStore's records, the `neurostore` skill's
+     `records` first);
+   - about 8 full texts (`--limit 8 --random`). With NeuroStore's records, the pilot is
+     where the user sees what a record looks like: show one, and say the judges read it
+     instead of the article;
    - extraction, or the NeuroStore records and `import-analyses`;
    - selection for the included studies.
 2. **Open the review page.** The user reads and judges the decisions there, not in chat.
@@ -446,6 +464,11 @@ pilot the user asked for. Otherwise, after each stage:
    screened on title and metadata; the `screen-studies` skill covers this.
 3. **Full-text retrieval:** first run `LEDGER needs-fulltext REVIEW`, then follow
    `fulltext-sources`. Report available, incomplete and unavailable counts by source.
+   **With NeuroStore's records** (a `type: neurostore` full-text source), run the
+   `neurostore` skill's `records` first: it writes the records the source serves. Report
+   how many studies have a record, and the reasons the others have none
+   (`status`: `fulltext_retrieval.without_neurostore_record`), and whether those are read
+   from articles or unavailable.
 4. **Full-text screening:** run the `fulltext` stage. Items whose text is
    unavailable are never batched.
    **Combined mode** (`screening.fulltext.select_analyses: true`, records mode only):
@@ -466,10 +489,10 @@ pilot the user asked for. Otherwise, after each stage:
      stage: judges extract exactly the studies NeuroStore had no analyses for.
    - **Without it,** those studies stay pending, and are reported.
 6. **Selection:** run the `selection` stage. Judges receive the paper's selection view
-   (title, abstract, full Methods, full Results, and table captions/footers/headers) and
-   the extracted analyses, and decide every analysis × target pair in compact form with
-   one concise verbatim `evidence` quote per analysis. Skip the stage if `review.yaml`
-   defines no targets.
+   (title, abstract, full Methods, full Results, and table captions/footers/headers), or
+   the NeuroStore record in a review that reads records, and the extracted analyses, and
+   decide every analysis × target pair in compact form with one concise verbatim
+   `evidence` quote per analysis. Skip the stage if `review.yaml` defines no targets.
 7. **Export and meta-analysis:** `LEDGER export REVIEW`, then follow `cbma-nimare`.
 
 ## Audit checklist (between stages; it is part of the method)
@@ -520,7 +543,8 @@ review.yaml                 the protocol (criteria, sources, targets)
 protocol/v001.json ...      registered protocol versions (append-only; the ledger writes these)
 search/records.jsonl        one record per PMID; search/search_log.json
 fulltext/index.jsonl        retrieval outcome per PMID; fulltext/raw/ cached downloads
-docs/<pmid>/                normalized text.md, tables/<id>.json, meta.json
+docs/<pmid>/                normalized text.md, tables/<id>.json, meta.json (or a NeuroStore record)
+neurostore/                 analyses.json, features.json, records/<pmid>.{md,analyses.json}, text_records.json
 work/<stage>/batch_*.json   batches waiting for judges; judge_responses/ per attempt
 decisions/<stage>.jsonl     accepted decisions (append-only; the ledger writes these)
 analyses/<pmid>.json        accepted, verified coordinate extractions
@@ -539,7 +563,9 @@ read their inputs from files, which costs more tokens than the script's inline i
 2. **Dispatch one subagent per batch file,** at most about 8 at a time, with exactly
    this prompt, paths filled in (`<skill>` is the batch's `skill` field):
 
-   > Read `SKILLS/<skill>/SKILL.md` and follow it exactly. Your batch file is
+   > Read `SKILLS/<skill>/SKILL.md` and follow it exactly (if the batch has a
+   > `record_guidance` field, also read `SKILLS/<record_guidance>` and follow it for the
+   > items it covers). Your batch file is
    > `<batch path>`. Process every item in it and write your output to the path in
    > the batch's `output` field. Do not read or write any other part of the review
    > folder except the files the batch names. When done, reply with only the number

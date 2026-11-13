@@ -416,3 +416,219 @@ def test_the_ledger_rejects_unclear_fallbacks(tmp_path, change, message):
     (rv / "review.yaml").write_text(body + "\n")
     with pytest.raises(ledger.LedgerError, match=message):
         ledger.Review(rv)
+
+
+# --------------------------------------------------------------------------- #
+# NeuroStore records instead of full text (fulltext.sources: [{type: neurostore}])
+# --------------------------------------------------------------------------- #
+
+gather = load("gather_fulltext", SKILLS / "fulltext-sources/scripts/gather_fulltext.py")
+single = load("single_response", SKILLS / "cbma-review/scripts/single_response.py")
+
+RECORDS_YAML = REVIEW_YAML + "fulltext:\n  sources:\n    - type: neurostore\n"
+WHOLE_BRAIN = {"spatial_scope": "whole_brain", "n": 24, "has_patients": False, "has_healthy": True,
+               "contrast": {"kind": "contrast", "positive": {"name": ["Reappraise"]}, "negative": {"name": ["Look"]}},
+               "task": {"text": ["Emotion Regulation Task"]}, "coordinate_space": "MNI"}
+
+
+class FeatureAPI(FakeAPI):
+    """FakeAPI plus the analysis query: features for paper bs1's Compose parse, analysis a1 only."""
+
+    def __init__(self):
+        super().__init__()
+        self.features = {"bs1": {"study": "v-ss", "base_study": "bs1", "analyses": [
+            {"id": "a1", "name": "contrast a1", "features": WHOLE_BRAIN}]}}
+        self.posts = []
+
+    def handle(self, url, body=None):
+        if body is None:
+            return self(url)
+        query = json.loads(body)
+        self.posts.append(query)
+        assert url.endswith("/analysis-queries/") and query["paginate"] is False and query["detail"] == "features"
+        rows = [self.features[b] for b in query["base_study_ids"] if b in self.features]
+        return json.dumps({"metadata": {"total_count": len(rows)}, "results": rows}).encode()
+
+
+@pytest.fixture
+def fapi(monkeypatch):
+    fake = FeatureAPI()
+    monkeypatch.setattr(ns.Client, "_open", lambda self, url, body=None: fake.handle(url, body))
+    return fake
+
+
+def _records_review(review, sources_yaml="    - type: neurostore\n"):
+    (review / "review.yaml").write_text(REVIEW_YAML + "fulltext:\n  sources:\n" + sources_yaml)
+    (review / "search").mkdir(exist_ok=True)
+    recs = pubmed.parse_pubmed_xml((FIX / "pubmed_efetch.xml").read_bytes())
+    (review / "search" / "records.jsonl").write_text("".join(json.dumps(r) + "\n" for r in recs))
+    return {r["pmid"]: r for r in recs}
+
+
+def test_records_write_each_studys_neurostore_record(review, fapi):
+    meta = _records_review(review)
+    out = ns.cmd_records(review, ns.Client(), pmids=PMIDS)
+    assert out["text_records"]["ready"] == 1
+    assert out["text_records"]["unavailable"] == {"no_kept_analyses": 1, "not_in_neurostore": 1}
+    [post] = fapi.posts
+    assert post["base_study_ids"] == ["bs1"] and post["query"] == {}
+    text = (review / "neurostore" / "records" / "11111111.md").read_text()
+    assert text.startswith("NEUROSTORE RECORD") and f"Title: {meta['11111111']['title']}" in text
+    # Named by the analysis id selection uses; a1 has features, a2 none.
+    assert "Analysis 11111111-a1: contrast a1" in text and "Model fit over: whole brain" in text
+    assert "Contrast: Reappraise > Look [contrast]" in text
+    assert "Analysis 11111111-a2: contrast a2\n  No features were extracted for this analysis." in text
+    status = json.loads((review / "neurostore" / "text_records.json").read_text())
+    assert status["record_format"] == "neurostore-record-v4"
+    assert status["studies"]["11111111"]["status"] == "ready"
+    assert status["studies"]["11111111"]["analyses_with_features"] == 1
+    assert status["studies"]["33333333"] == {"status": "unavailable", "reason": "not_in_neurostore",
+                                             "detail": "no NeuroStore analyses with coordinates"}
+    # Each analysis's block becomes its description at import, for selection.
+    rec = json.loads((review / "neurostore" / "records" / "11111111.analyses.json").read_text())
+    assert rec["analyses"][0]["document"].startswith("Analysis 11111111-a1: contrast a1\n  Contrast:")
+
+
+def test_a_review_that_reads_articles_keeps_its_records_file(review, fapi):
+    ns.cmd_records(review, ns.Client(), pmids=PMIDS)
+    rec = json.loads((review / "neurostore" / "records" / "11111111.analyses.json").read_text())
+    assert all("document" not in a for a in rec["analyses"])
+    assert not fapi.posts and not (review / "neurostore" / "text_records.json").exists()
+
+
+def test_a_study_without_features_has_no_record(review, fapi):
+    _records_review(review)
+    fapi.features = {}
+    out = ns.cmd_records(review, ns.Client(), pmids=PMIDS)
+    assert out["text_records"]["unavailable"]["no_features"] == 1
+    assert not (review / "neurostore" / "records" / "11111111.md").exists()
+    fapi.features = {"bs1": {"study": "v-other", "base_study": "bs1", "analyses": [{"id": "x", "features": {}}]}}
+    (review / "neurostore" / "features.json").unlink()
+    out = ns.cmd_records(review, ns.Client(), pmids=PMIDS)
+    assert out["text_records"]["unavailable"]["features_for_other_version"] == 1
+
+
+def test_features_are_frozen_once_fetched(review, fapi):
+    _records_review(review)
+    ns.cmd_records(review, ns.Client(), pmids=PMIDS)
+    before = (review / "neurostore" / "records" / "11111111.md").read_bytes()
+    fapi.features["bs1"]["analyses"][0]["features"] = {"spatial_scope": "roi"}       # NeuroStore re-extracts
+    fapi.posts.clear()
+    ns.cmd_records(review, ns.Client(), pmids=PMIDS)
+    assert not fapi.posts and (review / "neurostore" / "records" / "11111111.md").read_bytes() == before
+
+
+def test_features_from_autonimas_snapshot_fetch_nothing(review, fapi):
+    snap = {"schema": 1, "base_url": "https://neurostore.org/api", "papers": {
+        "bs1": {"fetched_at": "2026-11-11", "studies": {"v-ss": {"a2": {"name": "contrast a2",
+                                                                       "features": {"spatial_scope": "roi"}}}}}}}
+    (review.parent / "autonima_features.json").write_text(json.dumps(snap))
+    _records_review(review, "    - type: neurostore\n      snapshot: ../autonima_features.json\n")
+    out = ns.cmd_records(review, ns.Client(), pmids=PMIDS)
+    assert not fapi.posts and out["text_records"]["ready"] == 1
+    text = (review / "neurostore" / "records" / "11111111.md").read_text()
+    assert "Model fit over: region of interest" in text
+
+
+def test_gathering_reads_the_record_and_falls_back_only_where_there_is_none(review, fapi, tmp_path):
+    records = _records_review(review)
+    ns.cmd_records(review, ns.Client(), pmids=PMIDS)
+    entries = gather.gather(review, PMIDS, gather.build_sources(ns.load_spec(review), review, records))
+    by = {e["pmid"]: e for e in entries}
+    assert by["11111111"]["status"] == "available" and by["11111111"]["source"] == "neurostore"
+    meta = json.loads((review / "docs" / "11111111" / "meta.json").read_text())
+    assert meta["complete"] and meta["format"] == "neurostore" and meta["n_tables"] == 0
+    assert by["22222222"]["status"] == "unavailable"
+    assert by["22222222"]["attempts"][0]["reason"].startswith("no NeuroStore record: no_kept_analyses")
+    # With a folder after it, a study NeuroStore has no record of is read from its article.
+    folder = tmp_path / "articles"
+    folder.mkdir()
+    (folder / "22222222.txt").write_text("Methods. " * 500)
+    _records_review(review, f"    - type: neurostore\n    - type: local\n      path: {folder}\n      format: text\n")
+    entries = gather.gather(review, PMIDS, gather.build_sources(ns.load_spec(review), review, records))
+    by = {e["pmid"]: e for e in entries}
+    assert by["11111111"]["source"] == "neurostore" and by["22222222"]["source"].startswith("local")
+
+
+def test_gathering_before_records_is_refused(review):
+    records = _records_review(review)
+    with pytest.raises(SystemExit, match="neurostore.py records"):
+        gather.build_sources(ns.load_spec(review), review, records)
+
+
+@pytest.mark.parametrize("sources, message", [
+    ("    - type: pmc\n    - type: neurostore\n", "first"),
+    ("    - type: neurostore\n      roles: [result]\n", "unknown key"),
+])
+def test_the_ledger_rejects_unclear_record_sources(review, sources, message):
+    _records_review(review, sources)
+    with pytest.raises(ledger.LedgerError, match=message):
+        ledger.Review(review)
+
+
+def test_records_need_neurostores_analyses(review):
+    (review / "review.yaml").write_text(REVIEW_YAML.replace("extraction:\n  neurostore: {}\n", "")
+                                        + "fulltext:\n  sources:\n    - type: neurostore\n")
+    with pytest.raises(ledger.LedgerError, match="needs extraction.neurostore"):
+        ledger.Review(review)
+
+
+def test_reading_records_moves_only_the_full_text_and_selection_hashes(review):
+    _records_review(review, "    - type: pmc\n")
+    articles = ledger.Review(review).criteria
+    _records_review(review)
+    records = ledger.Review(review).criteria
+    for stage in ("abstract", "extraction"):
+        assert records[stage]["hash"] == articles[stage]["hash"]
+    for stage in ("fulltext", "selection"):
+        assert records[stage]["hash"] != articles[stage]["hash"]
+        assert records[stage]["payload"]["record_guidance"] == ledger.record_guidance_hash()
+        assert "record_guidance" not in articles[stage]["payload"]
+
+
+def test_full_text_judges_get_the_record_guidance(review, fapi):
+    records = _records_review(review)
+    assert quiet(ledger.main, ["register", str(review)]) == 0
+    rv = ledger.Review(review)
+    (review / "decisions").mkdir()
+    rows = [{"stage": "abstract", "pmid": p, "decision": "include", "criteria": {"I1": "met"}, "reason": "x",
+             "criteria_hash": rv.criteria["abstract"]["hash"], "input_hash": rv.input_hash("abstract", p),
+             "protocol_version": 1} for p in PMIDS]
+    (review / "decisions" / "abstract.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    ns.cmd_records(review, ns.Client())
+    gather.write_index(review, gather.gather(review, PMIDS, gather.build_sources(ns.load_spec(review), review, records)))
+    [path] = ledger.cmd_batches(ledger.Review(review), "fulltext", 10, None, False)
+    batch = json.loads(path.read_text())
+    assert batch["record_guidance"] == ledger.RECORD_GUIDANCE
+    assert [(i["pmid"], i["source"]) for i in batch["items"]] == [("11111111", "neurostore")]
+    prepared = single.prepare(path, SKILLS)
+    assert "## Scientific skill supplement: reading NeuroStore records" in prepared["system"]
+    assert "Silence is not failure" in prepared["system"]
+    assert "record_guidance" not in prepared["prompt"]
+    status = ledger.cmd_status(ledger.Review(review))["fulltext_retrieval"]
+    assert status["by_source"] == {"neurostore": 1}
+    assert status["without_neurostore_record"] == {"no_kept_analyses": 1, "not_in_neurostore": 1}
+
+
+def test_combined_mode_reads_the_record_and_each_analysis_by_its_features(review, fapi):
+    records = _records_review(review)
+    (review / "review.yaml").write_text((review / "review.yaml").read_text().replace(
+        "fulltext: {inclusion: [Whole brain]}", "fulltext: {inclusion: [Whole brain], select_analyses: true}")
+        + "selection:\n  targets:\n    - {name: regulate, inclusion: [Regulation contrast]}\n")
+    assert quiet(ledger.main, ["register", str(review)]) == 0
+    rv = ledger.Review(review)
+    (review / "decisions").mkdir()
+    rows = [{"stage": "abstract", "pmid": p, "decision": "include", "criteria": {"I1": "met"}, "reason": "x",
+             "criteria_hash": rv.criteria["abstract"]["hash"], "input_hash": rv.input_hash("abstract", p),
+             "protocol_version": 1} for p in PMIDS]
+    (review / "decisions" / "abstract.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    ns.cmd_records(review, ns.Client())
+    gather.write_index(review, gather.gather(review, PMIDS, gather.build_sources(ns.load_spec(review), review, records)))
+    assert ledger.cmd_import_analyses(ledger.Review(review), "neurostore")["imported"] == 1
+    [path] = ledger.cmd_batches(ledger.Review(review), "fulltext", 10, None, False)
+    batch = json.loads(path.read_text())
+    assert batch["skill"] == "screen-and-select" and batch["record_guidance"] == ledger.RECORD_GUIDANCE
+    [item] = batch["items"]
+    a1, a2 = item["analyses"]
+    assert a1["analysis_id"] == "11111111-a1" and "Model fit over: whole brain" in a1["description"]
+    assert "No features were extracted" in a2["description"]
