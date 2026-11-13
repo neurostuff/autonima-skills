@@ -278,7 +278,7 @@ def test_findings_group_disagreements_by_criterion_and_finishing_writes_them(ser
     status, body, _ = call(server, "/api/done", {})
     assert status == 200 and server.finished
     text = Path(body["findings"]).read_text()
-    assert "### I2: Task fMRI" in text and "Count BOLD as fMRI" in text and "10000007, judged exclude: BOLD" in text
+    assert "### I2: Task fMRI" in text and "Count BOLD as fMRI" in text and "10000007, judged exclude, should be include: BOLD" in text
     report = page.report(server.snapshot, True)
     assert report["stages"]["abstract"]["disagreements_by_criterion"]["I2"]["note"] == "Count BOLD as fMRI"
 
@@ -424,3 +424,22 @@ def test_a_record_is_never_flagged_for_having_no_coordinate_table(review):
     assert "tables" not in {c["id"] for c in snap.checks()}
     snap._items["fulltext"], snap._checks = fake(False), None
     assert "tables" in {c["id"] for c in snap.checks()}
+
+
+def test_an_analysis_verdict_needs_no_reason_and_findings_say_what_it_should_be(server, review):
+    """In or out says it: a disagreement on an analysis x target cell may come without a criterion.
+    A screening disagreement still names what the judge got wrong."""
+    status, _, _ = call(server, "/api/verdict", {"stage": "selection", "pmid": "10000000", "analysis_id": "10000000-0",
+                                                 "target": "food", "verdict": "disagree", "criteria": [], "note": ""})
+    assert status == 200
+    status, _, _ = call(server, "/api/verdict", {"stage": "abstract", "pmid": "10000007", "verdict": "disagree",
+                                                 "criteria": [], "note": ""})
+    assert status == 400
+    text = call(server, "/api/findings")[1]["markdown"]
+    assert "10000000 (food > neutral × food), judged include, should be exclude: no note" in text
+
+
+def test_a_disagreement_names_the_decision_it_stands_for():
+    assert pilot.implied_decision("selection", "include") == "exclude"
+    assert pilot.implied_decision("abstract", "uncertain") == "exclude"
+    assert pilot.implied_decision("fulltext", "exclude") == "include"

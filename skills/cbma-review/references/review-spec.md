@@ -18,7 +18,7 @@ search:
   date_to: 2025/12/31           # optional (the default: no limit)
   pmids: ["12345678"]           # optional; unioned with the query results
   pmids_file: seeds.txt         # optional; one PMID per line, relative to the review folder
-  email: you@example.org        # recommended; NCBI asks tools to identify a contact
+  email: you@example.org        # optional: a contact address for NCBI; leave out unless the user gives one
   # neurostore:                 # NeuroStore finds the candidates (neurostore skill); `query` above is
   #                             # translated for it, or give neurostore.query in NeuroStore's syntax instead
   #   search_full_text: false   # with NeuroStore, leave imaging-method terms out of `query`

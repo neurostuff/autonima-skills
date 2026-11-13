@@ -157,13 +157,23 @@ def verdict_row(rec: Optional[dict], stage: str, pmid: str, verdict: str, criter
     unknown = [c for c in criteria if c not in known]
     if unknown:
         raise ledger.LedgerError(f"unknown criteria {unknown}; this decision has {sorted(known)}")
-    if verdict == "disagree" and not (criteria or note):
+    # An analysis x target verdict says what the user wants by itself: the other side of in or out.
+    # A screening disagreement names what the judge got wrong, so the findings can group it.
+    if verdict == "disagree" and stage != "selection" and not (criteria or note):
         raise ledger.LedgerError("a disagreement needs --criterion or --note: what the judge got wrong")
     return {"stage": stage, "pmid": pmid, "analysis_id": analysis, "target": target, "verdict": verdict,
             "criteria": criteria, "note": note,
             "judged": rec["decision"] if stage != "selection" else ("include" if rec["include"] else "exclude"),
             "criteria_hash": rec["criteria_hash"], "protocol_version": rec.get("protocol_version"),
             "recorded_at": ledger.now(), "via": via}
+
+
+def implied_decision(stage: str, judged: str) -> str:
+    """What the user's disagreement says the decision should have been."""
+    if stage == "selection":
+        return "exclude" if judged == "include" else "include"
+    return {"include": "exclude", "exclude": "include", "uncertain": "exclude",
+            "incomplete": "the text is complete; judge it"}.get(judged, f"not {judged}")
 
 
 def cmd_record(rv: "ledger.Review", stage: str, pmid: str, verdict: str, criteria: List[str],

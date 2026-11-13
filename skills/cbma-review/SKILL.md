@@ -80,8 +80,9 @@ default. Show those defaults as one short list the user can change in a single r
 Don't ask about each one. The list always states:
 - **the publication years:** "all years" unless the user named a range;
 - **the coordinate source:** NeuroStore's analyses on the NeuroStore route;
-- **the text the full-text judges read:** the full text (trimmed, and on the NeuroStore
-  route NeuroStore's records, are options, below);
+- **the text the full-text judges read:** what the user chose in step 1; with full text,
+  the trimmed view is an option (below); with NeuroStore's records, that studies without
+  one are unavailable unless PMC is listed after them;
 - **full-text search:** off, with the record count it would give (NeuroStore route);
 - **the estimator and the corrector:** MKDA density with FDR, the package's default.
   Keep it, whatever is conventional in the field or the modality; offer ALE or
@@ -90,6 +91,10 @@ Don't ask about each one. The list always states:
 
 Other choices, such as cue modality, age limits or imaging methods, go in the same list
 when they apply.
+
+Leave out of the list, and out of the draft, anything the user need not decide. In
+particular, don't mention `search.email` or NCBI's contact recommendation: leave the key
+out unless the user gives an address.
 
 After the search, one more question asks for known studies (step 5). It is optional,
 and it is asked on its own.
@@ -122,48 +127,48 @@ system Python, and never run `pip install` without asking the user.
 If `REVIEW/review.yaml` exists, run `LEDGER init REVIEW` and continue from
 `LEDGER status REVIEW`. Otherwise plan the review with the user, in this order:
 
-1. **The route.** Ask one question: which route the review takes. The route sets where
-   studies are found, what screening reads, where coordinates come from, and most of the
-   cost, so it comes first.
-   - **NeuroStore route (recommended).** NeuroStore finds the studies
-     (`search.neurostore`), and its pre-extracted analyses supply the coordinates
-     (`extraction.neurostore`), so there is no extraction stage to pay for. On the
-     benchmark's queries NeuroStore returned about 2.7 times fewer records than PubMed,
-     with recall of the benchmark's included studies of 0.71 against PubMed's 0.85, and
-     its candidates mostly have coordinates already.
-   - **PubMed route.** PubMed finds the studies; every candidate's full text is fetched;
-     judges screen it and extract the coordinates from its tables. It covers the whole
-     literature, and it depends on how much full text the user can get. Always offer it;
-     never hide it.
-   - **Hybrids,** offered as variants in the same question, not as questions of their own:
-     - **PubMed search with NeuroStore's coordinates where a study has them:**
-       `extraction.neurostore` with `fallback: judged`. Judges extract only the studies
-       NeuroStore has no analyses for. It can reach studies a NeuroStore search cannot:
-       ones NeuroStore does not index, or indexes without coordinates. In the
-       cue-reactivity pilot those were 13 of the 38 benchmark studies the NeuroStore
-       search missed; whether a PubMed search finds them depends on its query, and has
-       not been measured.
-     - **NeuroStore search with judged extraction from the papers' tables:** NeuroStore
-       search and no `extraction.neurostore`.
-   - **Don't ask about the coordinate source on the NeuroStore route.** It is NeuroStore's
-     analyses; state it in the draft's defaults.
-   - **On the NeuroStore route, offer NeuroStore's records instead of full text,** as a
-     variant in the same question: the judges read NeuroStore's record of each study (each
-     analysis with its extracted contrast, task, scope, participants and design) instead of
-     the article (`fulltext.sources: [{type: neurostore}]`), usually with combined mode
-     (`screening.fulltext.select_analyses: true`), one judge per study. State what it gives
-     and costs: no article is retrieved, so PMC coverage stops mattering, and judges read
-     much less; measured in autonima over NeuroMetaBench's nine meta-analyses, the maps
-     matched full text (mean r² 0.52 against 0.51) with about 12% fewer of the benchmark's
-     studies selected and 37% fewer judge calls. It is not measured in this package yet.
-     - **By default only studies with NeuroStore features are reviewed;** the rest are
-       reported unavailable. Say how to read the others' articles instead: list PMC (and
-       any local folders) after the `neurostore` source.
-     - Full text stays the default; offer records, never pick them silently.
-   - **Full text** (`fulltext.sources`). On every route, full-text screening and selection
-     read each paper's text, unless the user chose NeuroStore's records, so ask once whether
-     the user has folders of downloaded publisher HTML or XML to add after PMC open access
-     (with records, they serve only as the fallback).
+1. **The route,** in two short questions. The route sets where studies are found, what the
+   judges read, where coordinates come from, and most of the cost, so it comes first. Ask
+   the first on its own, and keep each option to a line or two: a new user should be able
+   to answer without knowing the pipeline.
+   - **First: where the studies come from.**
+     - **NeuroStore (recommended):** NeuroStore's index of neuroimaging studies, which
+       already holds their coordinates (`search.neurostore`, `extraction.neurostore`), so
+       no coordinates are extracted by judges. On the benchmark's queries it returned
+       about 2.7 times fewer records than PubMed, with recall of the benchmark's included
+       studies of 0.71 against PubMed's 0.85.
+     - **PubMed:** the whole literature. Every candidate's full text is fetched and read,
+       so it depends on how much full text the user can get. Always offer it; never hide
+       it.
+   - **Then one follow-up, which depends on the answer.** Ask it in the same call as the
+     judges' model (step 2).
+     - **After NeuroStore: what the judges read.**
+       - **Each article's full text:** the default. Retrieval fetches it (see "Full text"
+         below).
+       - **NeuroStore's records:** NeuroStore's record of each study (each analysis with
+         its extracted contrast, task, scope, participants and design) instead of the
+         article (`fulltext.sources: [{type: neurostore}]`), with combined mode
+         (`screening.fulltext.select_analyses: true`): one judge per study. No article is
+         retrieved, so PMC coverage stops mattering, and judges read much less. Measured
+         in autonima over NeuroMetaBench's nine meta-analyses, the maps matched full text
+         (mean r² 0.52 against 0.51), with about 12% fewer of the benchmark's studies
+         selected and 37% fewer judge calls; not yet measured in this package.
+         Only studies with NeuroStore features are reviewed; the others are unavailable.
+         Put that in the defaults list, with the way to read the others' articles instead:
+         list PMC (and any local folders) after the `neurostore` source.
+     - **After PubMed: where the coordinates come from.** The judges read each article's
+       full text either way.
+       - **NeuroStore's, where a study has them (recommended):** `extraction.neurostore`
+         with `fallback: judged`. Judges extract only the studies NeuroStore has no
+         analyses for.
+       - **Judges extract every study's coordinates** from its tables.
+   - **Don't ask about the coordinate source after choosing NeuroStore.** It is
+     NeuroStore's analyses; state it in the draft's defaults. A NeuroStore search with
+     judged extraction is possible on request (no `extraction.neurostore`), but not
+     offered.
+   - **Full text** (`fulltext.sources`). Whenever the judges read articles, ask once, in the
+     same call as the follow-up, whether the user has folders of downloaded publisher HTML
+     or XML to add after PMC open access.
      - **Say plainly what PMC alone covers,** which is often a minority of candidates. In
        the emotion regulation pilot, PMC gave usable text for 148 of 298 candidates. Of
        the 64 benchmark-included studies the search found, 45 had no usable PMC text.
@@ -283,7 +288,13 @@ A pilot runs every stage on a small sample, then reviews the decisions with the 
    - **A verdict never changes a decision.**
    - **When the user clicks "Finish review",** the process exits and prints the findings
      as JSON: agreement per stage and group, and the disagreements and notes by
-     criterion. They are also in `REVIEW/pilot/findings.md`.
+     criterion. They are also in `REVIEW/pilot/findings.md`. The page closes its tab where
+     the browser allows; otherwise it asks the user to. In your first message after, tell the
+     user the page is done and its tab can be closed.
+   - **Verdicts name the decision they stand for:** "Disagree — include" means the user
+     thinks the study should have been included. An analysis × target disagreement may
+     come without a criterion: in or out says it, and `findings.md` gives the decision the
+     user wants ("should be include").
 3. **Turn the findings into edits.** Propose one edit per criterion the user disagreed
    on or noted, in the criterion's own words, starting from their note when they left
    one. Show which pilot decisions each edit would change.

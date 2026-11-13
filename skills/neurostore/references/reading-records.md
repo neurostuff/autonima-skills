@@ -29,6 +29,13 @@ apply to each analysis.
 A criterion about whole-brain results can mean either scope. Read the criterion to decide
 which one it asks about: where the analysis was estimated (`Model fit over`), or where its
 significance was tested (the inference line). Neither line overrides the other.
+- **A criterion that names small-volume correction, or a correction, threshold or test
+  restricted to regions,** asks about where significance was tested: check the inference
+  line. `Model fit over: whole brain` does not answer it, because an analysis fit over the
+  whole brain can still be tested only within regions.
+- **A study-level criterion of this kind** (for example "results only for regions of
+  interest or a small-volume correction") is met when every analysis's inference is
+  restricted to regions, whatever its model fit.
 
 ## Deciding the criteria
 

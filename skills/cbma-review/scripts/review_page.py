@@ -860,8 +860,9 @@ class Snapshot:
                 for it in c["items"]:
                     where = (f" ({it.get('analysis') or it['analysis_id']} × {it['target']})"
                              if it.get("analysis_id") else "")
-                    out.append(f"- {it['pmid']}{where}, judged {it['judged']}: {it['note'] or 'no note'}. "
-                               f"{it['title']}")
+                    should = pilot.implied_decision(stage, it["judged"])
+                    out.append(f"- {it['pmid']}{where}, judged {it['judged']}, should be {should}: "
+                               f"{it['note'] or 'no note'}. {it['title']}")
             out += ["", f"Changing these criteria is an amendment that re-opens all {s['decisions']} "
                         f"{stage} decisions.", ""]
         return "\n".join(out) + "\n"
