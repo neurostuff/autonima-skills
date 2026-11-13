@@ -61,24 +61,27 @@ In the agent, from the workspace:
 > Run the cbma-review skill on ./wm_schizophrenia. Pilot abstract screening on 50 records first.
 
 The `cbma-review` skill walks the stages. If `review.yaml` does not exist yet, it plans the
-review with you first, in a few questions:
-1. **The route.**
+review with you first, in up to three short rounds of questions, each asking only what your
+earlier answers left open:
+1. **Where the studies come from, and the judges' model.**
    - **NeuroStore (recommended):** NeuroStore finds the studies and supplies their
      coordinates.
-   - **PubMed:** PubMed finds them, and judges extract coordinates from the papers'
-     tables.
-   - **Hybrids:** for example, a PubMed search using NeuroStore's coordinates where a
-     study has them.
-   - **NeuroStore's records instead of full text,** on the NeuroStore route: the judges
-     read NeuroStore's record of each study, each analysis with its extracted contrast,
-     task, scope, participants and design, instead of the article. No article is
-     retrieved. By default only studies NeuroStore has extracted features for are
-     reviewed; PMC and local folders can be listed after it for the rest.
-2. **The judges' model:** Sonnet by default, never the orchestrator's own model.
-3. **The scope and targets,** including whether a neighbouring paradigm belongs.
+   - **PubMed:** PubMed finds them, and judges read the papers.
+   - **The judges' model:** Sonnet by default, never the orchestrator's own model.
+2. **The follow-up, and the scope.**
+   - **After NeuroStore, what the judges read:** NeuroStore's records (recommended),
+     each analysis with its extracted contrast, task, scope, participants and design,
+     with one judge per study and no article retrieved; or each article's full text.
+     With records, only studies NeuroStore has extracted features for are reviewed;
+     PMC and local folders can be listed after them for the rest.
+   - **After PubMed, where the coordinates come from:** NeuroStore's where a study has
+     them (recommended), or judges extract them from every paper's tables.
+   - **The scope and targets,** including whether a neighbouring paradigm belongs.
+3. **Where the articles come from,** only if the judges read articles: PMC open access,
+   and any folders of downloaded papers you have.
 
 It then drafts `review.yaml`, with the remaining choices as defaults you can change in one
-reply: all years, full text for the judges, and the estimator. The format is in
+reply: all years, what the judges read, and the estimator. The format is in
 `skills/cbma-review/references/review-spec.md`. The agent then runs the search; if you
 know studies that belong, it checks the search finds them.
 

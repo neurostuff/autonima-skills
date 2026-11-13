@@ -67,22 +67,27 @@ this file's directory). `REVIEW` means the review folder, the one with
 
 There are two kinds of question, and they are asked differently.
 
-**Planning: few questions, then a draft.** Before `review.yaml` exists, ask only the
-questions that define the review:
-- **the route:** where the studies, their evidence and their coordinates come from (step 1
-  below);
-- **the judges' model** (step 2);
-- **the review question and population, the targets, and any neighbouring scope** (step 3).
+**Planning: few questions, in up to three rounds, then a draft.** Before `review.yaml`
+exists, ask only the questions that define the review, in rounds (steps 1 to 3 below).
+Each round is one AskUserQuestion call, which takes up to four questions, and each round
+asks only what the answers before it left open:
+1. **Where the studies come from, and the judges' model.**
+2. **The follow-up to the route, and the scope:** what the judges read (after NeuroStore)
+   or where the coordinates come from (after PubMed); the targets and any neighbouring
+   scope.
+3. **Where the articles come from,** only when the judges will read articles. A review
+   that reads NeuroStore's records has no third round.
 
-That is at most about eight questions. Use AskUserQuestion, which takes up to four
-related questions per call. Everything else goes into the draft with its recommended
-default. Show those defaults as one short list the user can change in a single reply.
-Don't ask about each one. The list always states:
+Never ask a question an earlier answer made irrelevant. Everything else goes into the
+draft with its recommended default. Show those defaults as one short list the user can
+change in a single reply. Don't ask about each one. The list always states:
 - **the publication years:** "all years" unless the user named a range;
 - **the coordinate source:** NeuroStore's analyses on the NeuroStore route;
-- **the text the full-text judges read:** what the user chose in step 1; with full text,
-  the trimmed view is an option (below); with NeuroStore's records, that studies without
-  one are unavailable unless PMC is listed after them;
+- **what the judges read:** what the user chose in round 2.
+  - **With NeuroStore's records:** studies without a record are reported unavailable. To
+    read their articles instead, PMC (and any local folders) can be listed after the
+    `neurostore` source; say so in one line.
+  - **With full text:** the trimmed view is an option (below).
 - **full-text search:** off, with the record count it would give (NeuroStore route);
 - **the estimator and the corrector:** MKDA density with FDR, the package's default.
   Keep it, whatever is conventional in the field or the modality; offer ALE or
@@ -127,11 +132,13 @@ system Python, and never run `pip install` without asking the user.
 If `REVIEW/review.yaml` exists, run `LEDGER init REVIEW` and continue from
 `LEDGER status REVIEW`. Otherwise plan the review with the user, in this order:
 
-1. **The route,** in two short questions. The route sets where studies are found, what the
-   judges read, where coordinates come from, and most of the cost, so it comes first. Ask
-   the first on its own, and keep each option to a line or two: a new user should be able
-   to answer without knowing the pipeline.
-   - **First: where the studies come from.**
+Keep each option to a line or two: a new user should be able to answer without knowing
+the pipeline.
+
+1. **Round 1: where the studies come from, and the judges' model.** One call, two
+   questions. The route sets where studies are found, what the judges read, where
+   coordinates come from, and most of the cost, so it comes first.
+   - **Where the studies come from.**
      - **NeuroStore (recommended):** NeuroStore's index of neuroimaging studies, which
        already holds their coordinates (`search.neurostore`, `extraction.neurostore`), so
        no coordinates are extracted by judges. On the benchmark's queries it returned
@@ -140,59 +147,62 @@ If `REVIEW/review.yaml` exists, run `LEDGER init REVIEW` and continue from
      - **PubMed:** the whole literature. Every candidate's full text is fetched and read,
        so it depends on how much full text the user can get. Always offer it; never hide
        it.
-   - **Then one follow-up, which depends on the answer.** Ask it in the same call as the
-     judges' model (step 2).
-     - **After NeuroStore: what the judges read.**
-       - **Each article's full text:** the default. Retrieval fetches it (see "Full text"
-         below).
-       - **NeuroStore's records:** NeuroStore's record of each study (each analysis with
-         its extracted contrast, task, scope, participants and design) instead of the
-         article (`fulltext.sources: [{type: neurostore}]`), with combined mode
-         (`screening.fulltext.select_analyses: true`): one judge per study. No article is
-         retrieved, so PMC coverage stops mattering, and judges read much less. Measured
-         in autonima over NeuroMetaBench's nine meta-analyses, the maps matched full text
-         (mean r² 0.52 against 0.51), with about 12% fewer of the benchmark's studies
-         selected and 37% fewer judge calls; not yet measured in this package.
-         Only studies with NeuroStore features are reviewed; the others are unavailable.
-         Put that in the defaults list, with the way to read the others' articles instead:
-         list PMC (and any local folders) after the `neurostore` source.
-     - **After PubMed: where the coordinates come from.** The judges read each article's
-       full text either way.
-       - **NeuroStore's, where a study has them (recommended):** `extraction.neurostore`
-         with `fallback: judged`. Judges extract only the studies NeuroStore has no
-         analyses for.
-       - **Judges extract every study's coordinates** from its tables.
+   - **The judges' model.** Recommend `claude-sonnet-5-5` for every stage in Claude Code
+     (`run_stage.py`'s default).
+     - **Never default to your own model.** A judge reads one batch and returns one JSON
+       response; a larger model mostly adds cost.
+     - **Record it in `review.yaml` under `judges: {harness, model}`.** It is registered
+       with the protocol and automatically used and enforced by `run_stage.py` across
+       resumed or compacted sessions, so a review never silently switches judges midway.
+     - **With Codex,** ask for a model id and set `judges: {harness: codex, model: ...}`.
+2. **Round 2: the follow-up to the route, and the scope.** One call: the follow-up that
+   round 1's answer calls for, and the scope questions that apply.
+   - **After NeuroStore: what the judges read.**
+     - **NeuroStore's records (recommended):** NeuroStore's record of each study (each
+       analysis with its extracted contrast, task, scope, participants and design) instead
+       of the article (`fulltext.sources: [{type: neurostore}]`), with combined mode
+       (`screening.fulltext.select_analyses: true`): one judge per study. No article is
+       retrieved, so PMC coverage stops mattering, and judges read much less. Measured in
+       autonima over NeuroMetaBench's nine meta-analyses, the maps matched full text (mean
+       r² 0.52 against 0.51), with about 12% fewer of the benchmark's studies selected and
+       37% fewer judge calls; not yet measured in this package. Only studies with
+       NeuroStore features are reviewed; the others are unavailable (see the defaults
+       list).
+     - **Each article's full text:** retrieval fetches every candidate's article, and
+       judges read it. Choose it when the criteria need what only the article says.
+   - **After PubMed: where the coordinates come from.** The judges read each article's
+     full text either way.
+     - **NeuroStore's, where a study has them (recommended):** `extraction.neurostore`
+       with `fallback: judged`. Judges extract only the studies NeuroStore has no
+       analyses for.
+     - **Judges extract every study's coordinates** from its tables.
    - **Don't ask about the coordinate source after choosing NeuroStore.** It is
      NeuroStore's analyses; state it in the draft's defaults. A NeuroStore search with
      judged extraction is possible on request (no `extraction.neurostore`), but not
      offered.
-   - **Full text** (`fulltext.sources`). Whenever the judges read articles, ask once, in the
-     same call as the follow-up, whether the user has folders of downloaded publisher HTML
-     or XML to add after PMC open access.
-     - **Say plainly what PMC alone covers,** which is often a minority of candidates. In
-       the emotion regulation pilot, PMC gave usable text for 148 of 298 candidates. Of
-       the 64 benchmark-included studies the search found, 45 had no usable PMC text.
-     - A study with no text is reported as unavailable, never excluded.
-2. **The judges' model.** Ask which model the judges use, and recommend
-   `claude-sonnet-5-5` for every stage in Claude Code (`run_stage.py`'s default).
-   - **Never default to your own model.** A judge reads one batch and returns one JSON
-     response; a larger model mostly adds cost.
-   - **Record it in `review.yaml` under `judges: {harness, model}`.** It is registered
-     with the protocol and automatically used and enforced by `run_stage.py` across
-     resumed or compacted sessions so a review never silently switches judges midway.
-   - **With Codex,** ask for a model id and set `judges: {harness: codex, model: ...}`.
-3. **Scope:** the question, the population, and the meta-analytic targets.
-   - **Ask once about neighbouring scope.** When an adjacent paradigm shares the design of
-     the one the user named, ask whether it belongs, as its own target, pooled, or out of
-     scope. For example, "drug cue reactivity" neighbours natural-reward cues (food,
-     sexual), which use the same cue > neutral design. This question is cheap in
-     planning and costly after registration.
-   - **Give examples for each target:** one or two concrete contrasts it would include,
-     and one near-miss it would not, named explicitly. For a natural-reward cue target, a
-     near-miss is the monetary incentive delay task's anticipation cues: a cue paradigm
-     by some definitions, but not a depiction of the reward. Users correct definitions
-     more reliably on examples than on words.
-   - Settle the remaining choices as defaults in the draft (see Asking the user).
+   - **Scope:** the question, the population, and the meta-analytic targets. Ask only
+     what the user's request left open.
+     - **Ask once about neighbouring scope.** When an adjacent paradigm shares the design
+       of the one the user named, ask whether it belongs, as its own target, pooled, or
+       out of scope. For example, "drug cue reactivity" neighbours natural-reward cues
+       (food, sexual), which use the same cue > neutral design. This question is cheap in
+       planning and costly after registration.
+     - **Give examples for each target:** one or two concrete contrasts it would include,
+       and one near-miss it would not, named explicitly. For a natural-reward cue target,
+       a near-miss is the monetary incentive delay task's anticipation cues: a cue
+       paradigm by some definitions, but not a depiction of the reward. Users correct
+       definitions more reliably on examples than on words.
+     - Settle the remaining choices as defaults in the draft (see Asking the user).
+3. **Round 3: where the articles come from,** only when the judges will read articles
+   (the PubMed route, or NeuroStore with full text). One question: PMC open access alone,
+   or PMC and folders of downloaded publisher HTML or XML the user has
+   (`fulltext.sources`). If they have folders, ask for the paths next.
+   - **Say plainly what PMC alone covers,** which is often a minority of candidates. In
+     the emotion regulation pilot, PMC gave usable text for 148 of 298 candidates. Of the
+     64 benchmark-included studies the search found, 45 had no usable PMC text.
+   - A study with no text is reported as unavailable, never excluded.
+   - **Never ask it in a review that reads NeuroStore's records.** Their fallback (PMC
+     after the `neurostore` source) is a line in the defaults list, not a question.
 4. **Draft `review.yaml`.** The format is in `references/review-spec.md`, and
    `references/example-review.yaml` is a starting point.
    - **Dates:** no `date_from` or `date_to` unless the user asked for a range. Most
@@ -208,8 +218,8 @@ If `REVIEW/review.yaml` exists, run `LEDGER init REVIEW` and continue from
      the default. Run `PYTHON SKILLS/neurostore/scripts/neurostore.py count REVIEW` and
      state its cost in records. In the cue-reactivity pilot it gave 4 times the records,
      and found 3% more of the benchmark's studies than a query without the imaging clause.
-   - **Text view:** full-text judges read the full text (`screening.fulltext.text: full`,
-     the default). The trimmed view (`text: trimmed`) is an option that roughly halves
+   - **Text view,** when the judges read articles: they read the full text
+     (`screening.fulltext.text: full`, the default). The trimmed view (`text: trimmed`) is an option that roughly halves
      what they read. Its effect on screening accuracy has not been measured, so offer it
      only as a cost saving, and never present it as the default.
    - Run `LEDGER init REVIEW`. It rejects unknown keys, so a typo fails loudly.
