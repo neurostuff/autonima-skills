@@ -359,3 +359,68 @@ def test_the_bundled_font_is_served_from_the_page_itself(server):
     assert call(server, "/fonts/LICENSE", token=False)[0] == 404              # only the listed files
     css = call(server, "/app.css", token=False)[1].decode()
     assert css.count("@font-face") == 4 and "fonts.googleapis" not in css
+
+
+def _as_records_review(review):
+    """The same review, reading NeuroStore's records: the first two studies judged from their record,
+    the next two from their article (PMC after the neurostore source); records for none of the rest."""
+    yaml = (review / "review.yaml").read_text()
+    (review / "review.yaml").write_text(yaml + "extraction:\n  neurostore: {}\n"
+                                        "fulltext:\n  sources:\n    - type: neurostore\n    - type: pmc\n")
+    pmids = [str(10000000 + i) for i in range(30)]
+    for p in pmids[:2]:
+        meta = review / "docs" / p / "meta.json"
+        meta.write_text(json.dumps(dict(json.loads(meta.read_text()), source="neurostore")))
+        for t in (review / "docs" / p / "tables").glob("*.json"):
+            t.unlink()
+    _write(review / "fulltext" / "index.jsonl",
+           [{"pmid": p, "status": "available", "source": "neurostore" if p in pmids[:2] else "pmc"} for p in pmids[:4]])
+    studies = {p: {"status": "ready"} for p in pmids[:2]}
+    studies.update({p: {"status": "unavailable", "reason": "no_features"} for p in pmids[2:6]})
+    (review / "neurostore").mkdir()
+    (review / "neurostore" / "text_records.json").write_text(json.dumps({"studies": studies}))
+    r = ledger.Review(review)
+    for stage in ("fulltext", "selection"):
+        path = review / "decisions" / f"{stage}.jsonl"
+        rows = [json.loads(line) for line in path.read_text().splitlines()]
+        _write(path, [dict(x, criteria_hash=r.criteria[stage]["hash"], input_hash=r.input_hash(stage, x["pmid"]))
+                      for x in rows])
+    return pmids
+
+
+def test_a_records_review_says_what_each_study_was_judged_from(review):
+    pmids = _as_records_review(review)
+    snap = page.Snapshot(review)
+    items = {it["pmid"]: it for it in snap.items("fulltext")}
+    assert items[pmids[0]]["record"] and not items[pmids[2]]["record"]
+    assert "a quote was not found in the paper" in items[pmids[2]]["flags"]
+    assert snap.fulltext_detail(pmids[0])["record"] and snap.text(pmids[0])["record"]
+    assert snap.selection_detail(pmids[0])["record"]
+    ov = snap.overview()
+    assert ov["neurostore_records"] == {"judged_from_record": 2, "judged_from_article": 2, "fallback": ["pmc"],
+                             "without_record": [{"reason": page.NO_RECORD["no_features"], "studies": 4}]}
+    # Studies 4 and 5 passed abstracts, have no record and no text: unavailable, with the reason.
+    assert {it["pmid"]: it["no_record"] for it in ov["unavailable"]} == {
+        pmids[4]: page.NO_RECORD["no_features"], pmids[5]: page.NO_RECORD["no_features"]}
+
+
+def test_a_review_that_reads_articles_shows_no_records(review):
+    ov = page.Snapshot(review).overview()
+    assert ov["neurostore_records"] is None and all(it["no_record"] is None for it in ov["unavailable"])
+
+
+def test_a_record_is_never_flagged_for_having_no_coordinate_table(review):
+    """The check for studies excluded on a coordinates criterion with no coordinate table in the file
+    fires for articles, never for records: a record has no tables by design."""
+    _as_records_review(review)
+    snap = page.Snapshot(review)
+    snap.criteria["fulltext"]["criteria"]["I2"] = "Whole-brain coordinates"
+
+    def fake(record):
+        return [{"pmid": str(20000000 + i), "decision": "exclude", "deciding": ["I2"], "record": record}
+                for i in range(6)]
+
+    snap._items["fulltext"], snap._checks = fake(True), None
+    assert "tables" not in {c["id"] for c in snap.checks()}
+    snap._items["fulltext"], snap._checks = fake(False), None
+    assert "tables" in {c["id"] for c in snap.checks()}

@@ -242,7 +242,7 @@ function viewOverview(main) {
       notes: some(a.uncertain && [kept(`${fmt(a.include)} included`), ', ', unsure(`${fmt(a.uncertain)} uncertain`)],
         a.exclude && dropped(`${fmt(a.exclude)} excluded`), close('abstract'), a.pending && `${fmt(a.pending)} not judged yet`) },
     { label: 'Full texts', view: 'fulltext', n: f.include, unit: 'included', cls: 'kept',
-      notes: some(f.exclude && dropped(`${fmt(f.exclude)} excluded`), r.unavailable && `${fmt(r.unavailable)} without text`,
+      notes: some(f.exclude && dropped(`${fmt(f.exclude)} excluded`), r.unavailable && `${fmt(r.unavailable)} without ${ov.neurostore_records ? 'a record' : 'text'}`,
         f.text_incomplete && `${fmt(f.text_incomplete)} incomplete`, close('fulltext'), f.pending && `${fmt(f.pending)} not judged yet`) },
     { label: 'Analyses', view: 'selection', n: x.analyses, unit: 'analyses',
       notes: some(`from ${plural(x.with_analyses, 'study', 'studies')}`,
@@ -335,12 +335,24 @@ function viewOverview(main) {
           h('td', { class: 'num dropped' }, fmt(t.out_shared)), h('td', { class: 'num dropped' }, fmt(t.out_own)))))))));
   }
 
+  const rec = ov.neurostore_records;
+  if (rec) {
+    add(page, h('div', { class: 'card' },
+      h('h3', {}, "Judged from NeuroStore's records"),
+      h('p', { class: 'small' }, `${plural(rec.judged_from_record, 'study', 'studies')} judged from NeuroStore's record of the study instead of the article` +
+        (rec.judged_from_article ? `, ${plural(rec.judged_from_article, 'study', 'studies')} from the article (no record; ${rec.fallback.join(', ')} after it)` : '') + '.'),
+      rec.without_record.length ? h('p', { class: 'small muted' }, 'Without a record: ',
+        rec.without_record.map((w, i) => [i ? '; ' : '', `${w.reason} (${plural(w.studies, 'study', 'studies')})`])) : null,
+      !rec.fallback.length && rec.without_record.length
+        ? h('p', { class: 'small muted' }, 'With no source after neurostore, these studies are unavailable, not excluded. List PMC or local folders after it to read their articles.') : null));
+  }
   if (ov.unavailable.length) {
     add(page, h('details', { class: 'card', id: 'unavailable' },
-      h('summary', {}, `${plural(ov.unavailable.length, 'study', 'studies')} passed abstract screening but had no full text`),
-      h('p', { class: 'muted small' }, 'Reported as unavailable, not excluded. Abstracts judged "include" come first: they are the likelier to belong. To add a paper, put it in a local folder and run retrieval again.'),
+      h('summary', {}, `${plural(ov.unavailable.length, 'study', 'studies')} passed abstract screening but had ${rec ? 'no NeuroStore record and no full text' : 'no full text'}`),
+      h('p', { class: 'muted small' }, 'Reported as unavailable, not excluded. Abstracts judged "include" come first: they are the likelier to belong. ' +
+        (rec ? 'To read their articles, list PMC or a local folder after the neurostore source and run retrieval again.' : 'To add a paper, put it in a local folder and run retrieval again.')),
       h('ul', { class: 'clean small' }, ov.unavailable.map((it) => h('li', {}, it.title || '(no title)',
-        h('div', { class: 'tiny' }, it.abstract === 'uncertain' ? 'abstract uncertain · ' : '', studyLinks(it)))))));
+        h('div', { class: 'tiny' }, it.abstract === 'uncertain' ? 'abstract uncertain · ' : '', it.no_record ? `${it.no_record} · ` : '', studyLinks(it)))))));
   }
   set(main, page);
 }
@@ -483,7 +495,8 @@ async function paneScreening(pane, stage, it) {
   const texts = (id) => S.data[stage].criteria[id];
   const read = h('div', { class: 'read' });
   add(read, h('h2', {}, it.title || '(no title)'),
-    h('div', { class: 'meta' }, studyLinks(it), it.source ? ` · text from ${it.source}` : ''),
+    h('div', { class: 'meta' }, studyLinks(it),
+      it.record ? " · judged from NeuroStore's record, not the article" : it.source ? ` · text from ${it.source}` : ''),
     h('div', { class: 'decision' }, h('span', { class: 'small muted' }, 'The judge decided'), chip(it.decision),
       it.deciding.length ? h('span', { class: 'small muted' }, 'because of') : null,
       it.deciding.map((c) => critTag(c, it.criteria[c], texts(c)))),
@@ -496,17 +509,18 @@ async function paneScreening(pane, stage, it) {
     add(read, h('div', { class: 'section' }, h('h4', {}, 'Abstract'),
       h('div', { class: 'abstract' }, it.abstract || 'This record has no abstract. It was judged on its title and metadata.')));
   } else {
-    const evidence = h('div', { class: 'section' }, h('h4', {}, 'The quotes the judge relied on, in the paper'), h('p', { class: 'muted small' }, 'Loading…'));
+    const where = it.record ? 'in the NeuroStore record' : 'in the paper';
+    const evidence = h('div', { class: 'section' }, h('h4', {}, `The quotes the judge relied on, ${where}`), h('p', { class: 'muted small' }, 'Loading…'));
     const more = h('div', {});
     add(read, evidence, more);
     const key = 'fulltext:' + it.pmid;
     const fill = (d) => {
-      set(evidence, h('h4', {}, 'The quotes the judge relied on, in the paper'),
+      set(evidence, h('h4', {}, `The quotes the judge relied on, ${where}`),
         d.contexts.length ? d.contexts.map((c, i) => h('div', { class: 'quote' },
           i && d.contexts[i - 1].criterion === c.criterion ? null
             : h('div', { class: 'small' }, critChip(c.criterion), ' ', h('span', { class: 'muted' }, texts(c.criterion) || '')),
           c.found ? h('div', { class: 'ctx' }, (c.cut_before ? '…' : '') + c.before, h('mark', {}, c.match), c.after + (c.cut_after ? '…' : ''))
-            : h('div', {}, h('div', { class: 'ctx' }, `“${c.quote}”`), h('div', { class: 'flag' }, '⚠ These words were not found in the paper as quoted.'))))
+            : h('div', {}, h('div', { class: 'ctx' }, `“${c.quote}”`), h('div', { class: 'flag' }, `⚠ These words were not found ${where} as quoted.`))))
           : h('p', { class: 'muted small' }, 'The judge quoted nothing for this decision.'));
       set(more, 
         h('details', {}, h('summary', {}, 'Abstract'), h('div', { class: 'abstract' }, d.abstract || 'No abstract.')),
@@ -515,8 +529,10 @@ async function paneScreening(pane, stage, it) {
             h('div', { class: 'grid-wrap' }, h('table', { class: 'grid' }, t.grid.map((row) => h('tr', {}, row.map((c) => h('td', {}, c)))))),
             t.rows > t.grid.length ? h('p', { class: 'tiny' }, `First ${t.grid.length} of ${t.rows} rows.`) : null,
             t.footer ? h('p', { class: 'tiny' }, t.footer) : null)))
-          : h('p', { class: 'muted small' }, 'The file has no parsed tables.'),
-        fullTextToggle(it.pmid));
+          : h('p', { class: 'muted small' }, d.record
+            ? 'A NeuroStore record has no tables: it lists each analysis with its features and its number of peaks.'
+            : 'The file has no parsed tables.'),
+        fullTextToggle(it.pmid, d.record));
     };
     if (S.detail[key]) fill(S.detail[key]);
     else api('detail/fulltext/' + it.pmid).then((d) => { S.detail[key] = d; if (stageUi(stage).cur === it.pmid && S.view === stage) fill(d); }).catch((e) => banner(e.message));
@@ -532,7 +548,7 @@ async function paneScreening(pane, stage, it) {
   }));
 }
 
-function fullTextToggle(pmid) {
+function fullTextToggle(pmid, record) {
   const holder = h('div', {});
   const btn = h('button', { class: 'btn small', onclick: async () => {
     btn.disabled = true;
@@ -540,7 +556,7 @@ function fullTextToggle(pmid) {
       const d = await api('text/' + pmid);
       set(holder, h('div', { class: 'fulltext' }, d.text), d.truncated ? h('p', { class: 'tiny' }, 'The text is cut here.') : null);
     } catch (e) { banner(e.message); btn.disabled = false; }
-  } }, 'Read the full text');
+  } }, record ? "Read NeuroStore's record" : 'Read the full text');
   add(holder, btn);
   return h('div', { class: 'section' }, holder);
 }
@@ -690,7 +706,8 @@ async function paneSelection(pane, it, ui) {
       left > 0 ? h('button', { class: 'btn good', onclick: agreeAll }, it.reviewed ? 'Agree with the rest' : `Agree with all ${plural(it.n_analyses, 'analysis', 'analyses')}`) : null);
   }
   if (d.fulltext_reason) add(read, h('details', {}, h('summary', {}, 'Why this study was included at full text'), h('p', { class: 'reason' }, d.fulltext_reason)));
-  if (d.has_text) add(read, fullTextToggle(it.pmid));
+  if (d.record) add(read, h('p', { class: 'muted small' }, "Judged from NeuroStore's record: each analysis's description is its block of extracted features. Select one to expand it."));
+  if (d.has_text) add(read, fullTextToggle(it.pmid, d.record));
   set(pane, read, barEl);
 }
 

@@ -31,6 +31,11 @@ worth a look (`Snapshot.checks`): only the ones that fire.
 Within each group the order is a seeded shuffle, so in a complete run the first N of a group are a
 random sample of it, and agreement on them estimates the group's.
 
+In a review that reads NeuroStore's records (a neurostore full-text source), it says which studies
+were judged from their record and which from their article, why the others have no record, and
+shows each analysis's block of features; the check for "no coordinate table in the file" skips
+records, which never have tables.
+
 Run it in the background: it prints one JSON line when it starts, and the findings as JSON when
 the user finishes (or after --idle-minutes without a request). The page's token is in the URL
 fragment the browser is opened with and is never printed, unless --no-open asks for the full URL
@@ -166,6 +171,21 @@ def find_context(text: str, norm: Tuple[str, List[int]], quote: str, pad: int = 
             "partial": len(parts) > 1}
 
 
+# Why NeuroStore has no record of a study (neurostore.py records), in the user's words.
+NO_RECORD = {
+    "no_features": "NeuroStore has its coordinates but no extracted features",
+    "features_for_other_version": "NeuroStore's features describe another version of the study",
+    "features_fetch_failed": "fetching its features failed; run records again",
+    "not_in_features_snapshot": "not in the frozen features file",
+    "not_in_neurostore": "not in NeuroStore",
+    "no_coordinates": "NeuroStore has no coordinates for it",
+    "no_coordinates_from_configured_sources": "no coordinates from the configured NeuroStore sources",
+    "no_kept_analyses": "no result analyses with coordinates",
+    "not_in_snapshot": "not in the frozen analyses file",
+    "fetch_failed": "the NeuroStore lookup failed; run records again",
+}
+
+
 class Snapshot:
     """The review as the page shows it. Built once, and again on reload; verdicts are kept live."""
 
@@ -181,6 +201,12 @@ class Snapshot:
         self.criteria = {s: rv.criteria[s] for s in pilot.STAGES}
         self.targets = list(self.criteria["selection"]["payload"]["targets"])
         self.known = ledger.known_studies(self.root)
+        # Reviews that read NeuroStore's records instead of articles (a neurostore full-text source):
+        # which studies have a record, and why the others have none.
+        self.records_mode = ledger.text_records(self.rv.spec)
+        index = self.root / "neurostore" / "text_records.json"
+        self.text_records = (json.loads(index.read_text()).get("studies") or {}) \
+            if self.records_mode and index.exists() else {}
         self._checks: Optional[List[dict]] = None
         self.verdicts: Dict[tuple, dict] = {}
         for r in ledger.read_jsonl(pilot.feedback_path(rv)):
@@ -249,8 +275,9 @@ class Snapshot:
                 else:
                     it["evidence"] = [e for e in r.get("evidence") or [] if isinstance(e, dict)]
                     it["source"] = self.rv.fulltext_index.get(pmid, {}).get("source")
+                    it["record"] = self.is_record(pmid)
                     if r.get("ungrounded_evidence"):
-                        it["flags"].append("a quote was not found in the paper")
+                        it["flags"].append(f"a quote was not found in the {'record' if it['record'] else 'paper'}")
                     if r.get("text_view") == "trimmed":
                         it["flags"].append("judged on the trimmed view")
                     it["lane"] = "incomplete" if r["decision"] == "incomplete" else \
@@ -294,6 +321,21 @@ class Snapshot:
                 out.append(dict(it, verdict=_verdict(v)))
         return out
 
+    def is_record(self, pmid: str) -> bool:
+        """Whether the study was judged from NeuroStore's record of it, not from its article."""
+        return self.rv.fulltext_index.get(pmid, {}).get("source") == "neurostore"
+
+    def no_record_reason(self, pmid: str) -> Optional[str]:
+        """Why NeuroStore has no record of a study, in a records review; None otherwise."""
+        if not self.records_mode:
+            return None
+        entry = self.text_records.get(pmid)
+        if entry is None:
+            return "not looked up yet"
+        if entry.get("status") == "ready":
+            return None
+        return NO_RECORD.get(entry.get("reason"), entry.get("reason") or "no record")
+
     # ---------------------------------------------------------------- detail
     def fulltext_detail(self, pmid: str) -> dict:
         d = self.rv.doc_dir(pmid)
@@ -315,14 +357,15 @@ class Snapshot:
                            "coordinates": bool(t.get("coordinate_candidate")), "rows": len(grid),
                            "grid": grid[:MAX_TABLE_ROWS]})
         return {"pmid": pmid, "abstract": self.rv.records.get(pmid, {}).get("abstract") or "",
-                "contexts": contexts, "tables": tables}
+                "contexts": contexts, "tables": tables, "record": self.is_record(pmid)}
 
     def text(self, pmid: str) -> dict:
         path = self.rv.doc_dir(pmid) / "text.md"
         if not path.exists():
             raise ledger.LedgerError(f"no text for {pmid}")
         text = path.read_text()
-        return {"pmid": pmid, "text": text[:MAX_TEXT], "truncated": len(text) > MAX_TEXT}
+        return {"pmid": pmid, "text": text[:MAX_TEXT], "truncated": len(text) > MAX_TEXT,
+                "record": self.is_record(pmid)}
 
     def selection_detail(self, pmid: str) -> dict:
         a = self.analyses(pmid) or {"analyses": []}
@@ -346,6 +389,7 @@ class Snapshot:
                 cells[aid][target] = cell
         ft = self.decisions["fulltext"].get((pmid,)) or {}
         return {"pmid": pmid, "fulltext_reason": ft.get("reason"), "has_text": (self.rv.doc_dir(pmid) / "text.md").exists(),
+                "record": self.is_record(pmid),
                 "analyses": [{"analysis_id": x["analysis_id"], "name": x.get("name"),
                               "description": x.get("description"), "table": x.get("table_label"),
                               "caption": x.get("table_caption"), "n_points": x.get("n_points"),
@@ -523,7 +567,7 @@ class Snapshot:
                            for c, text in self.criteria[stage]["criteria"].items()]
         passed_as = {k[0]: r["decision"] for k, r in self.decisions["abstract"].items()}
         unavailable = [dict(self._study(p), status=rv.fulltext_index.get(p, {}).get("status", "not_gathered"),
-                            abstract=passed_as.get(p))
+                            abstract=passed_as.get(p), no_record=self.no_record_reason(p))
                        for p in rv.abstract_passed()
                        if rv.fulltext_index.get(p, {}).get("status") not in ("available", "incomplete")]
         unavailable.sort(key=lambda it: it["abstract"] != "include")       # the likelier ones first
@@ -549,7 +593,22 @@ class Snapshot:
                 "in_no_map": sum(1 for it in selection if not it["n_selected"]),
                 "close": {s: sum(1 for it in self.items(s) if it["close"]) for s in pilot.STAGES},
                 "known": self.known_view(), "checks": [] if pilot_run else self.checks(),
-                "lanes": {s: self.lane_counts(s) for s in pilot.STAGES}, "superseded": superseded}
+                "lanes": {s: self.lane_counts(s) for s in pilot.STAGES}, "superseded": superseded,
+                "neurostore_records": self.records_view()}
+
+    def records_view(self) -> Optional[dict]:
+        """In a records review: how many studies were judged from NeuroStore's records and how many
+        from their articles, and why the others had no record. None in a review that reads articles."""
+        if not self.records_mode:
+            return None
+        rv = self.rv
+        judged = Counter("record" if self.is_record(p) else "article"
+                         for p in (k[0] for k in self.decisions["fulltext"]))
+        without = Counter(self.no_record_reason(p) for p in rv.abstract_passed() if self.no_record_reason(p))
+        fallback = [s.get("type") for s in (rv.spec.get("fulltext") or {}).get("sources") or []][1:]
+        return {"judged_from_record": judged["record"], "judged_from_article": judged["article"],
+                "without_record": [{"reason": k, "studies": n} for k, n in without.most_common()],
+                "fallback": fallback}
 
     def known_view(self) -> List[dict]:
         """Where each study the user named ended up, the ones that are not in a map first."""
@@ -574,7 +633,9 @@ class Snapshot:
                 row.update(outcome="Excluded at abstract", tone="bad", view="abstract",
                            deciding=deciding(ab.get("criteria"), True), reason=ab.get("reason") or "")
             elif ft is None and status not in (None, "available", "incomplete"):
-                row.update(outcome="No full text found", tone="warn")
+                why = self.no_record_reason(pmid)
+                row.update(outcome=f"No NeuroStore record ({why}), and no full text" if why else "No full text found",
+                           tone="warn")
             elif ft is None:
                 row.update(outcome=f"Abstract {'uncertain' if ab['decision'] == 'uncertain' else 'included'}; "
                                    "full text not judged yet", view="abstract")
@@ -624,11 +685,16 @@ class Snapshot:
         incomplete = [p for p, r in ft.items() if r["decision"] == "incomplete"]
         expected = sum(rate(ab.get(p)) for p in missing + incomplete)
         if expected >= 3 and expected >= 0.05 * included:
-            out.append({"id": "retrieval",
-                        "text": f"About {round(expected)} studies that belong are probably missing for want of a full text",
-                        "detail": f"{len(missing)} had no text and {len(incomplete)} an incomplete one, and "
-                                  f"{included} studies were included. Estimated from this run's inclusion rates.",
-                        "go": {"anchor": "unavailable"}})
+            if self.records_mode:
+                text = f"About {round(expected)} studies that belong are probably missing for want of a NeuroStore record"
+                detail = (f"{len(missing)} had no record and no full text, and {included} studies were included. "
+                          "Estimated from this run's inclusion rates. Listing PMC or local folders after the "
+                          "neurostore source reads their articles instead.")
+            else:
+                text = f"About {round(expected)} studies that belong are probably missing for want of a full text"
+                detail = (f"{len(missing)} had no text and {len(incomplete)} an incomplete one, and "
+                          f"{included} studies were included. Estimated from this run's inclusion rates.")
+            out.append({"id": "retrieval", "text": text, "detail": detail, "go": {"anchor": "unavailable"}})
 
         # Excluded for reporting no coordinates, when no coordinate table was parsed from the
         # file: a table that is an image or a supplement is invisible to the judge.
@@ -636,6 +702,9 @@ class Snapshot:
                  if re.search(r"coordinat|foci|peak", text, re.I)]
         blind = []
         for it in self.items("fulltext"):
+            # A NeuroStore record never has tables: its analyses with coordinates are listed in it.
+            if it.get("record"):
+                continue
             if it["decision"] == "exclude" and set(it["deciding"]) & set(about):
                 tables = (rv.doc_dir(it["pmid"]) / "tables").glob("*.json")
                 if not any(json.loads(t.read_text()).get("coordinate_candidate") for t in tables):
