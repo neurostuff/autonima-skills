@@ -18,12 +18,12 @@ protocol amendment, which the user makes (see cbma-review, Registration).
 
 Which decisions it puts first, at every stage: the studies the user named as belonging in the
 review (search/known_check.json, written by check_known.py), then
-- abstracts: uncertain ones, close calls, then excludes (an abstract exclude is final; an include
+- abstracts: uncertain ones, borderline ones, then excludes (an abstract exclude is final; an include
   gets a second look at full text), then includes;
-- full texts: decisions whose quote was not found in the paper, close calls, then excludes, then
+- full texts: decisions whose quote was not found in the paper, borderline ones, then excludes, then
   includes, then texts judged incomplete;
-- analyses: close calls, included studies from which nothing was selected, then the rest.
-A close call is a decision one reading could turn: a study included with a criterion left unclear,
+- analyses: borderline ones, included studies from which nothing was selected, then the rest.
+A borderline decision is one a single reading could turn: a study included with a criterion left unclear,
 or excluded on a single criterion with another left unclear; an analysis selected on an unclear
 criterion, or left out although no criterion failed.
 The Overview also says where each named study ended up and, for a complete run, lists the patterns
@@ -74,17 +74,19 @@ MAX_TABLE_ROWS = 80
 KNOWN_LANE = ("known", "Studies you named", "You said these belong in the review. Check what the judges did with them.")
 LANES = {
     "abstract": [KNOWN_LANE, ("uncertain", "Uncertain", "The abstract did not settle a criterion. These show where a criterion is ambiguous."),
-                 ("close", "Close calls", "Excluded on a single criterion, with another left unclear."),
+                 ("close", "Borderline", "Excluded on a single criterion, with another left unclear: "
+                  "reading that one the other way could have kept the study."),
                  ("excluded", "Excluded", "Final at this stage: check for studies that belong."),
                  ("included", "Included", "These go on to full text, where they are judged again.")],
     "fulltext": [KNOWN_LANE, ("check", "Needs a look", "A quote the judge relied on was not found in the paper."),
-                 ("close", "Close calls", "Included with a criterion left unclear, or excluded on a single criterion with another left unclear."),
+                 ("close", "Borderline", "Included with a criterion left unclear, or excluded on a single criterion "
+                  "with another left unclear: reading the unclear one the other way would change the decision."),
                  ("excluded", "Excluded", "Final: an excluded study contributes nothing to any map."),
                  ("included", "Included", "Their analyses go on to selection."),
                  ("incomplete", "Text incomplete", "The file was not the whole article, so nothing was decided. "
                                                    "These go back to retrieval; supply the paper if you can.")],
     "selection": [KNOWN_LANE,
-                  ("close", "Close calls", "An analysis was selected on a criterion marked unclear, or left out "
+                  ("close", "Borderline", "An analysis was selected on a criterion marked unclear, or left out "
                                            "although no criterion failed."),
                   ("none_selected", "Nothing selected", "Included studies that contribute no analysis to any target."),
                   ("selected", "Selected", "Studies with at least one analysis in a target.")],
@@ -261,9 +263,9 @@ class Snapshot:
                           deciding=[] if r["decision"] == "incomplete" else deciding(r.get("criteria"), excluded),
                           reason=r.get("reason") or "", flags=[],
                           close=[])
-                # A close call: included with an inclusion criterion left unclear, or excluded on a
+                # Borderline: included with an inclusion criterion left unclear, or excluded on a
                 # single criterion with another left unclear. Unmentioned exclusion criteria on an
-                # include are normal and should not flood the close-calls lane.
+                # include are normal and do not make it borderline.
                 if r["decision"] == "include":
                     it["close"] = unclear_inclusion(r.get("criteria"))
                 elif excluded and len(it["deciding"]) == 1:

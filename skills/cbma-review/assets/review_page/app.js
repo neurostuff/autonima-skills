@@ -261,7 +261,7 @@ function viewOverview(main) {
   // Counts are coloured by what happened to the studies: kept, dropped, or undecided.
   const warn = (text) => ({ text: '⚠ ' + text, cls: 'flag' });
   const kept = (text) => ({ text, cls: 'kept' }), dropped = (text) => ({ text, cls: 'dropped' }), unsure = (text) => ({ text, cls: 'unsure' });
-  const close = (stage) => ov.close[stage] && unsure(plural(ov.close[stage], 'close call'));
+  const close = (stage) => ov.close[stage] && unsure(`${fmt(ov.close[stage])} borderline`);
   const inNoMap = ov.in_no_map, noCoordinates = (x.extracted || 0) - (x.with_analyses || 0);
   const tiles = [
     { label: 'Abstracts', view: 'abstract', n: a.include + a.uncertain, unit: 'passed', cls: 'kept',
@@ -482,7 +482,7 @@ async function viewStage(main, stage) {
   const side = h('div', { class: 'side' }, filters);
   for (const g of gs) {
     if (!g.total) continue;
-    add(side, h('div', { class: 'lane-head', title: g.lane.hint },
+    add(side, h('div', { class: 'lane-head', 'data-lane': g.lane.id, title: g.lane.hint },
       h('h3', {}, h('span', {}, g.lane.label), h('span', { class: 'tiny num' }, `${fmt(g.done)} of ${fmt(g.total)} reviewed`))));
     add(side, h('ul', {}, g.shown.map((it) => h('li', {}, sideItem(stage, it, ui)))));
     const left = g.rows.length - g.shown.length;
@@ -506,7 +506,7 @@ function sideItem(stage, it, ui) {
     if (it.disagree) { mark = '✗'; cls = 'disagree'; } else if (reviewed(stage, it)) { mark = '✓'; cls = 'agree'; }
     meta = plural(it.n_analyses, 'analysis', 'analyses')
       + (it.n_selected ? ` · ${it.n_selected} selected` : (it.out_by.length ? ' · ' + it.out_by.join(' ') : ''))
-      + (it.close ? ` · ${plural(it.close, 'close call')}` : '') + (it.reviewed && !reviewed(stage, it) ? ' · partly reviewed' : '');
+      + (it.close ? ` · ${fmt(it.close)} borderline` : '') + (it.reviewed && !reviewed(stage, it) ? ' · partly reviewed' : '');
   } else {
     if (it.verdict) { mark = it.verdict.verdict === 'agree' ? '✓' : '✗'; cls = it.verdict.verdict; }
     meta = it.decision + (it.deciding.length ? ' · ' + it.deciding.join(', ') : '')
@@ -528,7 +528,8 @@ async function paneScreening(pane, stage, it) {
       it.deciding.map((c) => critTag(c, it.criteria[c], texts(c)))),
     it.deciding.map((c) => h('div', { class: 'small muted' }, critChip(c), ' ', texts(c))),
     h('p', { class: 'reason' }, it.reason),
-    it.close.length ? h('p', { class: 'small unsure' }, 'Close call: the judge left unclear ', it.close.map((c) => [critChip(c, texts(c)), ' '])) : null,
+    it.close.length ? h('p', { class: 'small unsure', title: BORDERLINE }, 'Borderline: the judge left ', it.close.map((c) => [critChip(c, texts(c)), ' ']),
+      'unclear. Reading it the other way would change the decision.') : null,
     it.flags.map((f) => h('p', { class: 'flag' }, '⚠ ' + f)));
 
   if (stage === 'abstract') {
@@ -593,7 +594,8 @@ const mark = (v) => (v ? h('span', { class: 'v ' + v, title: `You ${v}d` }, v ==
 const breakable = (name) => name.split('_').flatMap((part, i) => (i ? [h('wbr'), '_' + part] : [part]));
 const tableLabel = (t) => (!t || t === 'record' || /^tbl/i.test(t) ? '' : (/^\d+$/.test(t) ? 'Table ' + t : t));
 
-const CLOSE = 'Selected on a criterion marked unclear, or left out although no criterion failed.';
+const BORDERLINE = 'Borderline: the judge left a criterion unclear, so reading it the other way would change the decision.';
+const CLOSE = 'Borderline: selected on a criterion the judge marked unclear, or left out although no criterion failed.';
 async function paneSelection(pane, it, ui) {
   const key = 'selection:' + it.pmid;
   if (!S.detail[key]) {
@@ -642,7 +644,7 @@ async function paneSelection(pane, it, ui) {
     const name = h('td', { class: 'name' },
       h('button', { class: 'btn link plain', 'aria-expanded': String(on), onclick: () => open(aid, '*') }, a.name || a.table || aid),
       h('div', { class: 'tiny' }, [tableLabel(a.table), plural(a.n_points || 0, 'peak')].filter(Boolean).join(' · '),
-        row.some((c) => c.close) ? h('span', { class: 'unsure', title: CLOSE }, ' · close call') : null), desc);
+        row.some((c) => c.close) ? h('span', { class: 'unsure', title: CLOSE }, ' · borderline') : null), desc);
     let cells;
     if (outOfAll(aid)) {
       cells = h('td', { colspan: targets.length }, h('button', { class: 'cell out wide', 'aria-expanded': String(on), onclick: () => open(aid, '*') },
@@ -671,7 +673,7 @@ async function paneSelection(pane, it, ui) {
           return h('tr', { class: curTarget === t ? 'on' : null },
             h('td', {}, h('button', { class: 'btn link', 'aria-pressed': String(curTarget === t), onclick: () => { ui.cell = [aid, t]; render(); } }, t)),
             h('td', {}, h('span', { class: 'chip' + (c.include ? ' include' : '') }, c.include ? 'In' : 'Out'),
-              c.close ? h('span', { class: 'unsure tiny', title: CLOSE }, ' close call') : null),
+              c.close ? h('span', { class: 'unsure tiny', title: CLOSE }, ' borderline') : null),
             h('td', { class: 'ids' }, c.deciding.filter((id) => !shared.includes(id)).map((id) => [critChip(id, texts(t)(id) || ''), ' '])),
             h('td', {}, c.reason),
             h('td', { class: 'quick' }, c.verdict ? mark(c.verdict.verdict) : [
@@ -944,23 +946,23 @@ async function finish() {
 // ------------------------------------------------------------------ help
 // A few steps per view, each pointing at a part of the page. Shown the first time a view opens
 // (remembered in this browser where storage works) and again from the "?" button.
+// Abstracts and full texts work the same way, so they share one tour: seen in one, it is not
+// shown again in the other. Steps whose part of the page is absent are skipped.
+const SCREENING_TOUR = [
+  ['.side', 'Decisions in groups', 'The judges’ decisions, grouped so the ones most worth a look come first. J and K move down and up.'],
+  [['.lane-head[data-lane="close"]', '.side'], 'Borderline decisions', 'A decision is borderline when the judge left a criterion unclear, so reading it the other way would change the decision: an include resting on an unclear criterion, or an exclude on a single failed criterion with another left unclear. They come first because one reading can flip them.'],
+  ['.read .decision', 'What the judge decided, and why', 'The decision, the criteria that decided it, and the judge’s reason. At full text, the quotes the judge relied on are shown in the text they read: the article, or NeuroStore’s record of the study.'],
+  ['.verdict', 'Your verdict', 'Agree, or disagree. Each button says what the decision becomes: “Disagree — include” means the study should have been included. A disagreement names the criterion the judge got wrong. Your verdicts never change a decision; they become proposed criteria edits.'],
+];
 const TOURS = {
   overview: [
-    ['.tile', 'The stages, left to right', 'Each tile is one stage: what it kept, what it dropped, and how many decisions you have read. The highlighted tile is the next one to look at. Select a tile to read its decisions.'],
+    ['.tile', 'The stages, left to right', 'Each tile is one stage: what it kept, what it dropped, and how many decisions you have read. “Borderline” counts decisions resting on a criterion the judge left unclear, which one reading could flip. The highlighted tile is the next one to look at. Select a tile to read its decisions.'],
     ['.card', 'What decided each stage', 'For each criterion, how many studies it excluded, and how many it excluded on its own: those come back if the criterion is wrong.'],
   ],
-  abstract: [
-    ['.side', 'Decisions in groups', 'The judges’ decisions, grouped so the ones most worth a look come first: uncertain ones and close calls, then excludes, then includes. J and K move down and up.'],
-    ['.read .decision', 'What the judge decided, and why', 'The decision, the criteria that decided it, and the judge’s reason.'],
-    ['.verdict', 'Your verdict', 'Agree, or disagree. Each button says what the decision becomes: “Disagree — include” means the study should have been included. A disagreement names the criterion the judge got wrong. Your verdicts never change a decision; they become proposed criteria edits.'],
-  ],
-  fulltext: [
-    ['.side', 'Decisions in groups', 'Decisions whose quotes were not found come first, then close calls, excludes and includes.'],
-    ['.read .section', 'The evidence', 'The judge’s quotes, found in the text they read: the article, or NeuroStore’s record of the study in a records review.'],
-    ['.verdict', 'Your verdict', 'Each button says what the decision becomes. Name the criterion the judge got wrong, or write a note.'],
-  ],
+  abstract: SCREENING_TOUR,
+  fulltext: SCREENING_TOUR,
   selection: [
-    ['.matrix', 'Analyses × targets', 'One row per analysis the study reports, one column per meta-analysis (target). In means the analysis goes into that target’s map.'],
+    ['.matrix', 'Analyses × targets', 'One row per analysis the study reports, one column per meta-analysis (target). In means the analysis goes into that target’s map. A borderline cell rests on a criterion the judge marked unclear.'],
     ['.matrix td.name', 'Read an analysis', 'Select its name to see every target’s reason, and agree or disagree with each in one click. Select a description to expand it.'],
     ['.verdict', 'Agree with all', 'When every cell of a study looks right, agree with all of them at once. A disagreement on a cell needs no reason: in or out says it.'],
   ],
@@ -973,24 +975,36 @@ const TOURS = {
     ['.card', 'Your findings', 'Your disagreements, grouped by the criterion you named. Finish the review to hand them to the agent.'],
   ],
 };
+const tourKey = (view) => (view === 'abstract' || view === 'fulltext' ? 'screening' : view);
 function seenTour(view, mark) {
+  const key = 'review-tour-' + tourKey(view);
   try {
-    if (mark) localStorage.setItem('review-tour-' + view, '1');
-    return localStorage.getItem('review-tour-' + view) === '1';
+    if (mark) localStorage.setItem(key, '1');
+    return localStorage.getItem(key) === '1';
   } catch (e) { return mark; }   // storage blocked: show each tour once per page load
 }
 const shownTours = new Set();
 function tour(view, force) {
-  const steps = (TOURS[view] || []).filter(([sel]) => document.querySelector(sel));
-  if (!steps.length || (!force && (seenTour(view) || shownTours.has(view)))) return;
-  shownTours.add(view);
+  const find = (sel) => (Array.isArray(sel) ? sel.map((s) => document.querySelector(s)).find(Boolean) : document.querySelector(sel));
+  const steps = (TOURS[view] || []).filter(([sel]) => find(sel));
+  if (!steps.length || (!force && (seenTour(view) || shownTours.has(tourKey(view))))) return;
+  shownTours.add(tourKey(view));
   let i = 0, lit = null;
   const pop = h('div', { class: 'tour', role: 'dialog', 'aria-live': 'polite' });
-  const close = () => { if (lit) lit.classList.remove('tour-on'); pop.remove(); seenTour(view, true); };
+  const close = () => {
+    if (lit) lit.classList.remove('tour-on');
+    pop.remove();
+    window.removeEventListener('resize', place);
+    seenTour(view, true);
+    if (S.closeTour === close) S.closeTour = null;
+  };
+  // Leaving the view ends its tour, and counts as having seen it.
+  if (S.closeTour) S.closeTour();
+  S.closeTour = close;
   const show = () => {
     if (lit) lit.classList.remove('tour-on');
     const [sel, title, text] = steps[i];
-    lit = document.querySelector(sel);
+    lit = find(sel);
     if (!lit) { close(); return; }
     lit.classList.add('tour-on');
     lit.scrollIntoView({ block: 'nearest' });
@@ -999,16 +1013,23 @@ function tour(view, force) {
         i ? h('button', { class: 'btn small', onclick: () => { i -= 1; show(); } }, 'Back') : null,
         h('button', { class: 'btn small primary', onclick: () => { if (i + 1 < steps.length) { i += 1; show(); } else close(); } },
           i + 1 < steps.length ? 'Next' : 'Done')));
-    const r = lit.getBoundingClientRect();
-    const room = (y) => y >= 8 && y + pop.offsetHeight <= window.innerHeight - 8;
-    const below = r.bottom + 10, above = r.top - 10 - pop.offsetHeight;
-    // Beside the element where there is room; a tall element (a table) gets the box in the
-    // bottom-right corner, so it never covers what it explains.
-    const top = room(below) ? below : room(above) ? above : window.innerHeight - pop.offsetHeight - 16;
-    const corner = !room(below) && !room(above);
-    pop.style.top = `${top}px`;
-    pop.style.left = corner ? `${window.innerWidth - 340}px` : `${Math.min(Math.max(8, r.left), window.innerWidth - 340)}px`;
+    place();
   };
+  // Beside the element where there is room; a tall element (a table) gets the box in the
+  // bottom-right corner, so it never covers what it explains. Always inside the window, and
+  // placed again when the window changes size (a page opened in a hidden pane measures 0).
+  const place = () => {
+    if (!lit || !pop.isConnected) return;
+    const r = lit.getBoundingClientRect(), W = window.innerWidth, H = window.innerHeight, ph = pop.offsetHeight;
+    const room = (y) => y >= 8 && y + ph <= H - 8;
+    const below = r.bottom + 10, above = r.top - 10 - ph;
+    const corner = !room(below) && !room(above);
+    const top = room(below) ? below : room(above) ? above : H - ph - 16;
+    const left = corner ? W - 340 : Math.min(r.left, W - 340);
+    pop.style.top = `${Math.max(8, top)}px`;
+    pop.style.left = `${Math.max(8, left)}px`;
+  };
+  window.addEventListener('resize', place);
   document.querySelectorAll('.tour').forEach((x) => x.remove());
   document.body.appendChild(pop);
   show();
@@ -1017,6 +1038,7 @@ function tour(view, force) {
 // ------------------------------------------------------------------ routing
 async function render() {
   S.keys = {};
+  if (S.closeTour) S.closeTour();
   const m = location.hash.match(/^#\/(\w+)/);
   S.view = m && VIEWS.some(([id]) => id === m[1]) ? m[1] : 'overview';
   const main = $('#main');

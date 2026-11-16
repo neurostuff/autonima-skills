@@ -322,13 +322,13 @@ A pilot runs every stage on a small sample, then reviews the decisions with the 
 
 `review_page.py` is how the user checks the judges, in a pilot and after a complete run.
 It is the same page for both. Its tabs follow the pipeline, and within a tab the
-decisions that matter most come first: the studies the user named, then the close calls,
+decisions that matter most come first: the studies the user named, then the borderline ones,
 then the decisions that are final or that silently drop a study.
 
 - **Studies the user named** (step 5 of Planning) lead every tab, and the Overview says
   where each one ended up: not found, excluded and on which criterion, without a text,
   or in which maps.
-- **A close call** is a decision one reading could turn: a study included with a
+- **A borderline decision** ("Borderline" on the page) is one a single reading could turn: a study included with a
   criterion left unclear, or excluded on a single criterion with another left unclear;
   an analysis selected on an unclear criterion, or left out although none failed.
 - **"Worth a look"** on the Overview of a complete run lists patterns across the run,
@@ -340,9 +340,9 @@ then the decisions that are final or that silently drop a study.
 | Tab | What it shows | What the user is checking |
 |---|---|---|
 | Overview | one tile per stage with what it kept and dropped; the studies the user named; in a complete run, the checks that fired; which criterion excluded how many studies; what each target collected and which criteria kept analyses out of it | that the losses are the ones they intended |
-| Abstracts | named studies, uncertain decisions, close calls, then excludes, then includes | studies dropped wrongly: an abstract exclude is final, an include gets a second look |
-| Full texts | named studies, decisions whose quote was not found, close calls, then excludes, then includes, then incomplete texts | exclusions, with the quote each rests on shown in the paper |
-| Analyses | named studies, close calls, included studies from which nothing was selected, then the rest; a table of each analysis × target, with the reason in the row when an analysis is out of every target | studies that silently contribute to no map |
+| Abstracts | named studies, uncertain decisions, borderline ones, then excludes, then includes | studies dropped wrongly: an abstract exclude is final, an include gets a second look |
+| Full texts | named studies, decisions whose quote was not found, borderline ones, then excludes, then includes, then incomplete texts | exclusions, with the quote each rests on shown in the paper |
+| Analyses | named studies, borderline ones, included studies from which nothing was selected, then the rest; a table of each analysis × target, with the reason in the row when an analysis is out of every target | studies that silently contribute to no map |
 | Targets | one target at a time: the analyses it selected, by name and study; why the others were left out; the most frequent words in their names; the map's clusters, and the studies behind the ones few studies support | that each map is built from the contrasts they meant |
 | Findings | agreement per group; disagreements and notes by criterion | what to change |
 
