@@ -291,3 +291,9 @@ table.plain.thin .clip { display: block; max-width: 100%; }
 td.quick { white-space: nowrap; }
 td.quick .btn + .btn { margin-left: 4px; }
 .cell .v { font-size: 11px; }
+
+.parse select { padding: 4px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.parse textarea { width: 100%; min-height: 54px; margin: 6px 0; border: 1px solid var(--line); border-radius: 6px;
+  padding: 6px 8px; background: var(--surface); }
+.parse .ticks { margin: 6px 0; }
+.parse label { display: inline-flex; gap: 6px; align-items: baseline; }

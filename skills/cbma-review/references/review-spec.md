@@ -66,7 +66,9 @@ extraction:
   instructions: ""              # optional, appended to the extraction skill
   records: /data/pondie/records # optional: records mode, see below
   # neurostore: {}              # instead of `records`: NeuroStore's extracted analyses (neurostore skill);
-  #                             # {fallback: judged} also has judges extract the studies NeuroStore lacks
+  #                             # {fallback: judged} also has judges extract the studies NeuroStore lacks;
+  #                             # {reparse: ["12345678"]} has judges read and extract these studies' articles
+  #                             # instead, after their NeuroStore parse was flagged wrong
 
 selection:                      # analysis-level selection for each meta-analytic target
   global:                       # apply to every target; become GI1.., GE1..
@@ -196,6 +198,7 @@ Every decision stores two hashes, and it stays valid only while both still match
 | a full-text source, or re-gathering yields a different text | that study's full-text decision and extraction |
 | reading NeuroStore records (adding or removing the `neurostore` source), or `reading-records.md` | full-text and selection decisions |
 | a study's NeuroStore record (its features, fetched again after deleting `neurostore/features.json`) | that study's full-text decision, and its selection decisions once re-imported |
+| a study added to `extraction.neurostore.reparse` | that study's full-text, extraction and selection decisions |
 | a target's criteria or instructions | selection decisions |
 | a skill file under `SKILLS/` | every decision of the stages that skill instructs |
 

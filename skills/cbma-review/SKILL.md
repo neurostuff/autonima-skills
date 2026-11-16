@@ -305,13 +305,15 @@ A pilot runs every stage on a small sample, then reviews the decisions with the 
      thinks the study should have been included. An analysis × target disagreement may
      come without a criterion: in or out says it, and `findings.md` gives the decision the
      user wants ("should be include").
-3. **Turn the findings into edits.** Propose one edit per criterion the user disagreed
+3. **Parse flags first, if any** (`parse_flags` in the findings): see "After the review:
+   parse flags" below. They are not criteria disagreements and no criteria edit fixes them.
+4. **Turn the findings into edits.** Propose one edit per criterion the user disagreed
    on or noted, in the criterion's own words, starting from their note when they left
    one. Show which pilot decisions each edit would change.
    - **Read a paper yourself** only to draft an edit, never to overrule a judge.
    - **No browser at all** (a remote shell): fall back to `pilot.py sheet`, `record` and
      `summary`, which do the same in files and chat.
-4. **Amend, or continue.**
+5. **Amend, or continue.**
    - **The user has edits:** the pilot judged items, so this is an amendment. Give them
      the `amend` command (Registration, below) with the edits in `review.yaml`, then
      re-run the pilot's re-opened decisions and review those again.
@@ -351,7 +353,42 @@ then the decisions that are final or that silently drop a study.
   share the user agrees with estimates the whole group. They can filter by the
   criterion that decided, and ask for more of any group.
 - **The page reads the review; it writes only `REVIEW/pilot/`:** the verdicts
-  (`feedback.jsonl`, marked `via: page`), notes on criteria, and `findings.md`.
+  (`feedback.jsonl`, marked `via: page`), notes on criteria, parse flags
+  (`parse_flags.jsonl`), and `findings.md`.
+- **Parse flags:** on a full text or an analyses view, "Was this study parsed wrongly?"
+  lets the user flag a study whose analyses were parsed wrongly, whoever parsed them
+  (NeuroStore, a records folder, or this review's judges): analyses merged or split, a
+  wrong contrast or direction, a missing analysis, wrong coordinates, wrong NeuroStore
+  features. A verdict says a judge decided wrongly from what it read; a flag says what it
+  read was wrong.
+
+## After the review: parse flags
+
+Few users flag a parse, but a flag on a study that matters is worth acting on. For each
+flag in the findings (or `pilot.py summary`'s `parse_flags`), ask one question:
+
+- **Parsed by NeuroStore:** offer to reparse the study from its article. Say what it
+  means before they choose:
+  - judges then read the article, not NeuroStore's record, and extract its coordinates
+    from its tables (the study is judged in full-text fallback mode);
+  - **it needs the article:** a PMC open-access paper (`article.pmcid` in the summary), or
+    a full text the user supplies in a local folder listed in `fulltext.sources`. Without
+    either it cannot be reparsed; say so;
+  - it is an amendment the user makes, adding the PMID to
+    `extraction.neurostore.reparse`. It re-opens that study's full-text, extraction and
+    selection decisions only;
+  - then: `needs-fulltext` and gathering (the study's article now replaces its record),
+    the `extraction` stage for it (in combined mode, before full-text screening), and the
+    stages after.
+  Offer also to report the flag to NeuroStore: `pilot.py parse-report REVIEW` writes
+  `results/parse_report.{json,md}` with NeuroStore's ids for each flagged analysis and, once
+  reparsed, the judges' parse beside it. Sending it is the user's to do.
+- **Parsed by this review's judges** (or a records folder): ask what is wrong, in their
+  words, if the flag's note does not say. A pattern ("each direction in a table is its own
+  analysis") becomes an `extraction.instructions` edit, an amendment that re-opens
+  extraction. A one-off is recorded in the flag's note and left for the audit.
+- **Record what they tell you in chat** with `pilot.py flag-parse`, marked `via: agent`.
+- Flags never change a decision, and a flag on a parse since replaced reads as reparsed.
 - **It stops** when the user finishes, or after three hours without a request. If the
   judges run a stage while it is open, the user selects Reload.
 - **Do not open the page's link yourself to enter verdicts.** The verdicts are the
@@ -575,8 +612,8 @@ neurostore/                 analyses.json, features.json, records/<pmid>.{md,ana
 work/<stage>/batch_*.json   batches waiting for judges; judge_responses/ per attempt
 decisions/<stage>.jsonl     accepted decisions (append-only; the ledger writes these)
 analyses/<pmid>.json        accepted, verified coordinate extractions
-pilot/                      the user's review: feedback.jsonl, criterion_notes.jsonl, findings.md
-results/                    prisma.json, criteria.json, nimads/, meta/, report.html
+pilot/                      the user's review: feedback.jsonl, criterion_notes.jsonl, parse_flags.jsonl, findings.md
+results/                    prisma.json, criteria.json, nimads/, meta/, report.html, parse_report.{json,md}
 ```
 
 ## Appendix: fallback without a judge CLI

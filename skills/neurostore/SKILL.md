@@ -211,6 +211,29 @@ frozen file instead: this script's, or autonima's `outputs/neurostore_features.j
 a comparison with an autonima run. Each record is part of its study's full-text input
 hash, so a study's decisions re-open only when its record changes.
 
+## Reparsing a study from its article
+
+When the user flags NeuroStore's parse of a study as wrong (the review page, or
+`pilot.py flag-parse`), it can be reparsed from the article:
+
+```yaml
+extraction:
+  neurostore:
+    reparse: ["22401827"]
+```
+
+- **The article replaces the record:** the `neurostore` full-text source skips these
+  studies, so the next source supplies the article. It needs one: PMC open access, or a
+  local folder with the paper. In a records review, `ledger.py init` refuses a `reparse`
+  with nothing listed after `neurostore`.
+- **Judges extract the coordinates** from the article's tables, as on the PubMed route;
+  `import-analyses` skips these studies. In combined mode the extraction stage runs for
+  them before full-text screening.
+- **Only these studies re-open:** `reparse` enters each listed study's full-text and
+  extraction input hashes, not any stage's criteria, so every other decision stands.
+- **NeuroStore's parse is kept** in `neurostore/`, and `pilot.py parse-report` shows both
+  parses side by side for the report to NeuroStore.
+
 ## Snapshots, for comparisons
 
 A comparison must use exactly the inputs of the run it is compared with.

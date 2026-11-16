@@ -45,7 +45,7 @@ import unicodedata
 import uuid
 from collections import Counter
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import trim  # noqa: E402
@@ -186,7 +186,7 @@ _ALLOWED = {
     "fulltext": {"sources"},
     "fulltext.neurostore": {"type", "snapshot"},
     "extraction": {"drop_unverified", "instructions", "records", "neurostore"},
-    "extraction.neurostore": {"sources", "roles", "snapshot", "fallback"},
+    "extraction.neurostore": {"sources", "roles", "snapshot", "fallback", "reparse"},
     "selection": {"global", "targets", "instructions", "text"},
     "selection.global": {"inclusion", "exclusion"},
     "selection.target": {"name", "description", "inclusion", "exclusion", "instructions"},
@@ -213,6 +213,13 @@ def records_source(spec: dict) -> Optional[str]:
 # article (fulltext.sources: [{type: neurostore}, ...]). Its text enters both stages' criteria hash,
 # and reaches the judges, only in reviews that read records, so every other review keeps its hashes.
 RECORD_GUIDANCE = "neurostore/references/reading-records.md"
+
+
+def reparse_pmids(spec: dict) -> set:
+    """Studies the user had reparsed from their article (extraction.neurostore.reparse): NeuroStore's
+    parse of them was flagged wrong, so judges read the article and extract its tables instead."""
+    ns = (spec.get("extraction") or {}).get("neurostore")
+    return {str(p) for p in ((ns or {}).get("reparse") or [])} if isinstance(ns, dict) else set()
 
 
 def text_records(spec: dict) -> bool:
@@ -304,6 +311,12 @@ def validate_spec(spec: dict) -> None:
             unknown = set(ns.get(key) or []) - set(known)
             if unknown:
                 raise LedgerError(f"extraction.neurostore.{key}: unknown {sorted(unknown)} (known: {list(known)})")
+        reparse = ns.get("reparse") or []
+        if not isinstance(reparse, list) or not all(re.fullmatch(r"\d+", str(p)) for p in reparse):
+            raise LedgerError("extraction.neurostore.reparse must be a list of PMIDs")
+        if reparse and ns_sources and len(sources) < 2:
+            raise LedgerError("extraction.neurostore.reparse reads each study's article, but fulltext.sources lists "
+                              "nothing after neurostore: add pmc, or a local folder with the articles")
         if ns.get("fallback", "none") not in ("none", "judged"):
             raise LedgerError("extraction.neurostore.fallback must be none (the default) or judged")
         if ns.get("fallback") == "judged" and ft.get("select_analyses"):
@@ -358,7 +371,8 @@ def stage_criteria(spec: dict, stage: str) -> dict:
         if ext.get("records"):
             payload["records"] = ext["records"]
         if "neurostore" in ext:
-            payload["neurostore"] = ext["neurostore"] or {}
+            # reparse is per study: it enters those studies' input hashes, not every study's criteria.
+            payload["neurostore"] = {k: v for k, v in (ext["neurostore"] or {}).items() if k != "reparse"}
     elif stage == "selection":
         sel = spec.get("selection") or {}
         glob = sel.get("global") or {}
@@ -397,6 +411,7 @@ class Review:
         self.combined = bool((self.spec["screening"]["fulltext"] or {}).get("select_analyses"))
         self.fulltext_view = (self.spec["screening"]["fulltext"] or {}).get("text", "full")
         self.selection_view = (self.spec.get("selection") or {}).get("text") or "focused"
+        self.reparse = reparse_pmids(self.spec)
         if self.combined:
             path = SKILLS_ROOT / COMBINED_SKILL / "SKILL.md"
             payload = {"combined": True, "fulltext": self.criteria["fulltext"]["payload"],
@@ -444,11 +459,14 @@ class Review:
             tables = sorted(
                 json.loads(p.read_text())["content_sha256"] for p in (self.doc_dir(pmid) / "tables").glob("*.json")
             )
+            # A study reparsed from its article (extraction.neurostore.reparse) is decided again at both
+            # stages: its analyses change, and in combined mode one judgment covers both.
+            mark = ["reparse"] if pmid in self.reparse else []
             if stage == "fulltext" and self.fulltext_view == "trimmed":
                 # The judge reads a different text, so a decision made on the other view is
                 # not current. A full-text review keeps the hash it always had.
-                return sha([meta["text_sha256"], tables, "trimmed", trim.TRIM_VERSION])
-            return sha([meta["text_sha256"], tables])
+                return sha([meta["text_sha256"], tables, "trimmed", trim.TRIM_VERSION] + mark)
+            return sha([meta["text_sha256"], tables] + mark)
         if stage == "selection":
             path = self.root / "analyses" / f"{pmid}.json"
             if not path.exists():
@@ -788,13 +806,14 @@ def cmd_batches(rv: Review, stage: str, size: int, limit: Optional[int], discard
         # Records mode: import-analyses is the extractor. Judges extract only with the hybrid
         # fallback, and only the studies NeuroStore was asked about and had nothing for, so a
         # study whose record simply has not been fetched or imported yet is never judged.
-        if not judged_fallback(rv.spec):
+        # Studies the user had reparsed from their article are judged too, whatever the fallback.
+        if not judged_fallback(rv.spec) and not rv.reparse:
             raise LedgerError("extraction comes from records here: run `ledger.py import-analyses REVIEW` "
                               "(with extraction.neurostore, `neurostore.py records REVIEW` first). To have judges "
                               "extract the studies NeuroStore has no analyses for, the protocol must set "
                               "extraction.neurostore.fallback: judged")
-        missing = neurostore_without_record(rv)
-        pending = [p for p in pending if p in missing]
+        missing = neurostore_without_record(rv) if judged_fallback(rv.spec) else {}
+        pending = [p for p in pending if p in missing or p in rv.reparse]
     if stage == "extraction" and not rv.combined:
         pending = [p for p in pending if not _record_tableless(rv, p, input_view)]
     if limit:
@@ -1375,6 +1394,9 @@ def cmd_import_analyses(rv: Review, agent: str) -> dict:
               "space_unknown": 0, "no_record": []}
     crit_hash = rv.criteria["extraction"]["hash"]
     for pmid in rv.pending("extraction"):
+        if pmid in rv.reparse:
+            report.setdefault("reparse", []).append(pmid)     # judged from the article instead
+            continue
         src = folder / f"{pmid}.analyses.json"
         if not src.exists():
             report["no_record"].append(pmid)
@@ -1867,6 +1889,10 @@ def cmd_status(rv: Review, write: bool = True) -> dict:
         missing = neurostore_without_record(rv)
         ext["pending_without_record"] = sum(p in missing for p in ext_pending)
         ext["fallback"] = "judged" if judged_fallback(rv.spec) else "none"
+    if rv.reparse:
+        ext["reparse"] = {"studies": len(rv.reparse), "pending": sum(p in ext_pending for p in rv.reparse),
+                          "without_text": sum(rv.fulltext_index.get(p, {}).get("status") not in ("available", "incomplete")
+                                              for p in rv.reparse if p in passed)}
     for p in included:
         an = rv.analyses(p)
         if an is None or p in ext_pending:

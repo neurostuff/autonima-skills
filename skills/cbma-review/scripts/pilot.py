@@ -4,6 +4,9 @@
     python pilot.py record  REVIEW --stage STAGE --pmid PMID [--analysis ID --target NAME]
                                    --verdict agree|disagree [--criterion ID ...] [--note "..."]
     python pilot.py summary REVIEW
+    python pilot.py flag-parse   REVIEW --pmid PMID --issue merged|split|contrast|missing|coordinates|features|other
+                                        [--analysis ID ...] [--note "..."]     (--issue none withdraws)
+    python pilot.py parse-report REVIEW     # every flag, for NeuroStore or for the record
 
 The review page (review_page.py) is the usual way to do this: the user reads and judges the
 decisions there, and their verdicts land in the same feedback file. `sheet` and `record` are the
@@ -25,6 +28,17 @@ judges and the ledger decide, and a disagreement becomes a protocol amendment.
 `summary` counts agreement per stage and groups the disagreements by criterion, so the agent can
 propose one edit per criterion. Feedback made under an earlier protocol version is reported as
 stale: the decision it judged has been re-opened since.
+
+`flag-parse` records that a study's analyses were parsed wrongly, whoever parsed them: NeuroStore
+(extraction.neurostore), a records folder, or the review's own judges. A verdict says a judge
+decided wrongly from what it read; a parse flag says what it read was wrong, which no criteria
+edit fixes. Flags go to REVIEW/pilot/parse_flags.jsonl, never change a decision, and record which
+parse they are about, so a flag on a parse since replaced reads as `reparsed`. The review page
+writes the same rows. What follows from a flag (cbma-review, After the review):
+- parsed by NeuroStore: the user may have the study reparsed from its article
+  (extraction.neurostore.reparse, an amendment), and `parse-report` collects the flags for
+  NeuroStore;
+- parsed by the judges: the agent asks the user what is wrong, for an extraction instruction.
 """
 
 from __future__ import annotations
@@ -209,6 +223,144 @@ def criterion_notes(rv: "ledger.Review") -> dict:
     return {k: v for k, v in out.items() if v}
 
 
+# --------------------------------------------------------------------------- #
+# Parse flags
+# --------------------------------------------------------------------------- #
+
+PARSE_ISSUES = {
+    "merged": "analyses merged that the paper reports separately",
+    "split": "one analysis split into several",
+    "contrast": "an analysis's contrast, direction or group is wrong",
+    "missing": "an analysis the paper reports is missing",
+    "coordinates": "coordinates are wrong, missing or extra",
+    "features": "NeuroStore's extracted features are wrong",
+    "other": "something else",
+}
+
+
+def parse_flags_path(rv: "ledger.Review") -> Path:
+    return rv.root / "pilot" / "parse_flags.jsonl"
+
+
+def parse_origin(rv: "ledger.Review", pmid: str) -> Optional[dict]:
+    """Who parsed a study's analyses, and which parse this is: NeuroStore, a records folder, or judges."""
+    a = rv.analyses(pmid)
+    if a is None:
+        return None
+    src = (a.get("source") or {}).get("path") or ""
+    if a.get("batch_id") == "import":
+        by = "neurostore" if "neurostore" in (rv.spec.get("extraction") or {}) else "records"
+    else:
+        by = "judges"
+    origin = {"parsed_by": by, "agent": a.get("agent"), "batch_id": a.get("batch_id"),
+              "parse_sha": ledger.sha([x.get("analysis_id") for x in a["analyses"]]
+                                      + [[p["xyz"] for p in x["points"]] for x in a["analyses"]])}
+    if by == "neurostore":
+        snap = rv.root / "neurostore" / "analyses.json"
+        rec = (json.loads(snap.read_text()).get("studies") or {}).get(pmid, {}) if snap.exists() else {}
+        origin["neurostore"] = {k: rec.get(k) for k in ("base_study_id", "version_id", "source")}
+    elif src:
+        origin["records_file"] = src
+    return origin
+
+
+def flag_row(rv: "ledger.Review", pmid: str, issue: Optional[str], analyses: List[str], note: Optional[str],
+             via: str = "agent") -> dict:
+    pmid = str(pmid)
+    origin = parse_origin(rv, pmid)
+    if origin is None:
+        raise ledger.LedgerError(f"{pmid} has no parsed analyses to flag")
+    if issue is not None and issue not in PARSE_ISSUES:
+        raise ledger.LedgerError(f"issue must be one of {sorted(PARSE_ISSUES)}, or none to withdraw")
+    ids = {x["analysis_id"] for x in rv.analyses(pmid)["analyses"]}
+    unknown = sorted(set(analyses) - ids)
+    if unknown:
+        raise ledger.LedgerError(f"{pmid} has no analysis {unknown}")
+    return {"pmid": pmid, "issue": issue, "analysis_ids": sorted(set(analyses)), "note": note, **origin,
+            "recorded_at": ledger.now(), "via": via}
+
+
+def cmd_flag_parse(rv: "ledger.Review", pmid: str, issue: Optional[str], analyses: List[str],
+                   note: Optional[str], via: str = "agent") -> dict:
+    row = flag_row(rv, pmid, None if issue == "none" else issue, analyses, note, via)
+    ledger.append_jsonl(parse_flags_path(rv), [row])
+    return row
+
+
+def parse_flags(rv: "ledger.Review") -> dict:
+    """The latest flag per study, withdrawn ones left out. `current` is false once the study has
+    been parsed again: the flag is about a parse the review no longer uses."""
+    latest = {}
+    for r in ledger.read_jsonl(parse_flags_path(rv)):
+        latest[r["pmid"]] = r
+    out = {}
+    for pmid, r in latest.items():
+        if r.get("issue") is None:
+            continue
+        now = parse_origin(rv, pmid)
+        out[pmid] = dict(r, current=bool(now) and now.get("parse_sha") == r.get("parse_sha"),
+                         now_parsed_by=(now or {}).get("parsed_by"))
+    return out
+
+
+def article_route(rv: "ledger.Review", pmid: str) -> dict:
+    """Whether a reparse could read the study's article: it needs PMC open access, or a file the
+    user supplies in a local folder (fulltext.sources)."""
+    pmcid = rv.records.get(pmid, {}).get("pmcid")
+    local = [s.get("name") or s.get("path") for s in (rv.spec.get("fulltext") or {}).get("sources") or []
+             if isinstance(s, dict) and s.get("type") == "local"]
+    return {"pmcid": pmcid, "local_sources": local}
+
+
+def cmd_parse_report(rv: "ledger.Review") -> dict:
+    """Every current flag, written to results/parse_report.json and .md: what was flagged, NeuroStore's
+    ids for it, and, once a study has been reparsed, the judges' parse beside NeuroStore's."""
+    flags = parse_flags(rv)
+    snap_path = rv.root / "neurostore" / "analyses.json"
+    snap = (json.loads(snap_path.read_text()).get("studies") or {}) if snap_path.exists() else {}
+    rows = []
+    for pmid, f in sorted(flags.items(), key=lambda kv: int(kv[0])):
+        r = rv.records.get(pmid, {})
+        row = {"pmid": pmid, "title": r.get("title"), "doi": r.get("doi"), "pmcid": r.get("pmcid"),
+               "issue": f["issue"], "issue_text": PARSE_ISSUES[f["issue"]], "note": f.get("note"),
+               "parsed_by": f["parsed_by"], "flagged_at": f["recorded_at"], "flagged_analyses": f["analysis_ids"]}
+        ns = snap.get(pmid)
+        if f["parsed_by"] == "neurostore" and ns:
+            row["neurostore"] = {"base_study_id": ns.get("base_study_id"), "version_id": ns.get("version_id"),
+                                 "source": ns.get("source"),
+                                 "analyses": [{"id": a.get("neurostore_id"), "name": a.get("name"),
+                                               "table": a.get("table_label"), "peaks": len(a.get("points") or []),
+                                               "flagged": f"{pmid}-{a.get('neurostore_id')}" in f["analysis_ids"]}
+                                              for a in ns.get("analyses") or []]}
+        now = rv.analyses(pmid)
+        if not f["current"] and now is not None:
+            row["reparsed_by"] = f["now_parsed_by"]
+            row["reparse"] = [{"name": x.get("name"), "table": x.get("table_label"), "peaks": x.get("n_points"),
+                               "coordinates": [p["xyz"] for p in x["points"]]} for x in now["analyses"]]
+        rows.append(row)
+    out = rv.root / "results"
+    ledger.write_json(out / "parse_report.json", {"review": rv.spec.get("name") or rv.root.name,
+                                                 "generated_at": ledger.now(), "flags": rows})
+    md = [f"# Parse flags: {rv.spec.get('name') or rv.root.name}", ""]
+    for row in rows:
+        md += [f"## {row['pmid']}: {row['title'] or ''}", "",
+               f"- Issue: {row['issue_text']}" + (f". {row['note']}" if row.get("note") else ""),
+               f"- Parsed by: {row['parsed_by']}"]
+        if row.get("neurostore"):
+            n = row["neurostore"]
+            md.append(f"- NeuroStore: base study {n['base_study_id']}, version {n['version_id']} ({n['source']})")
+            md += [f"  - {'FLAGGED ' if a['flagged'] else ''}{a['id']}: {a['name']} ({a['peaks']} peaks, table {a['table']})"
+                   for a in n["analyses"]]
+        if row.get("reparse"):
+            md.append(f"- Reparsed by {row['reparsed_by']}:")
+            md += [f"  - {a['name']} ({a['peaks']} peaks, table {a['table']})" for a in row["reparse"]]
+        md.append("")
+    (out / "parse_report.md").write_text("\n".join(md) + "\n")
+    return {"flags": len(rows), "neurostore": sum(r["parsed_by"] == "neurostore" for r in rows),
+            "reparsed": sum(bool(r.get("reparse")) for r in rows),
+            "written": [str(out / "parse_report.json"), str(out / "parse_report.md")]}
+
+
 def cmd_summary(rv: "ledger.Review") -> dict:
     latest = {}
     for r in ledger.read_jsonl(feedback_path(rv)):
@@ -242,6 +394,15 @@ def cmd_summary(rv: "ledger.Review") -> dict:
             entry["stale"] = len(stale)
             entry["stale_note"] = "made under an earlier protocol version; those decisions were re-opened"
         report[stage] = entry
+    flags = parse_flags(rv)
+    if flags:
+        # What the agent acts on after the review (cbma-review, After the review).
+        reparse = rv.reparse
+        report["parse_flags"] = [{"pmid": p, "issue": f["issue"], "note": f.get("note"), "parsed_by": f["parsed_by"],
+                                  "analysis_ids": f["analysis_ids"], "current": f["current"],
+                                  "reparse_requested": p in reparse,
+                                  **({"article": article_route(rv, p)} if f["parsed_by"] == "neurostore" else {})}
+                                 for p, f in sorted(flags.items(), key=lambda kv: int(kv[0]))]
     return report
 
 
@@ -264,6 +425,14 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
     r.add_argument("--note")
     m = sub.add_parser("summary")
     m.add_argument("review_dir", type=Path)
+    f = sub.add_parser("flag-parse")
+    f.add_argument("review_dir", type=Path)
+    f.add_argument("--pmid", required=True)
+    f.add_argument("--issue", choices=sorted(PARSE_ISSUES) + ["none"], required=True)
+    f.add_argument("--analysis", action="append", default=[], help="an analysis id the issue concerns")
+    f.add_argument("--note")
+    g = sub.add_parser("parse-report")
+    g.add_argument("review_dir", type=Path)
     args = ap.parse_args(list(argv) if argv is not None else None)
     try:
         rv = ledger.Review(args.review_dir)
@@ -272,6 +441,10 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
         elif args.cmd == "record":
             out = cmd_record(rv, args.stage, str(args.pmid), args.verdict, args.criterion, args.note,
                              args.analysis, args.target)
+        elif args.cmd == "flag-parse":
+            out = cmd_flag_parse(rv, str(args.pmid), args.issue, args.analysis, args.note)
+        elif args.cmd == "parse-report":
+            out = cmd_parse_report(rv)
         else:
             out = cmd_summary(rv)
     except ledger.LedgerError as exc:

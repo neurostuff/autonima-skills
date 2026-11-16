@@ -565,6 +565,7 @@ async function paneScreening(pane, stage, it) {
     else api('detail/fulltext/' + it.pmid).then((d) => { S.detail[key] = d; if (stageUi(stage).cur === it.pmid && S.view === stage) fill(d); }).catch((e) => banner(e.message));
   }
   add(read, h('details', {}, h('summary', {}, `All ${Object.keys(it.criteria).length} criteria, as the judge marked them`), criteriaTable(it.criteria, texts)));
+  if (stage === 'fulltext') add(read, parsePanel(it.pmid));
   set(pane, read, verdictBar({
     existing: it.verdict, criteria: it.criteria, texts, deciding: it.deciding, outcome: outcomes(stage, it.decision),
     onSave: async (verdict, criteria, note) => {
@@ -751,6 +752,7 @@ async function paneSelection(pane, it, ui) {
   if (d.fulltext_reason) add(read, h('details', {}, h('summary', {}, 'Why this study was included at full text'), h('p', { class: 'reason' }, d.fulltext_reason)));
   if (d.record) add(read, h('p', { class: 'muted small' }, "Judged from NeuroStore's record: each analysis's description is its block of extracted features. Select one to expand it."));
   if (d.has_text) add(read, fullTextToggle(it.pmid, d.record));
+  add(read, parsePanel(it.pmid));
   set(pane, read, barEl);
 }
 
@@ -870,7 +872,7 @@ async function viewTargets(main) {
 async function viewFindings(main) {
   const d = await api('findings');
   const page = h('div', { class: 'page' });
-  const total = Object.values(d.stages).reduce((n, s) => n + s.reviewed, 0);
+  const total = Object.entries(d.stages).reduce((n, [k, s]) => n + (k === 'parse_flags' ? s.length : s.reviewed), 0);
   add(page, h('div', { class: 'card' }, h('h2', {}, 'Your findings'),
     h('p', {}, total ? 'Your disagreements are grouped by the criterion you named, because a criterion is what an amendment can change. Your verdicts never change a decision themselves.'
       : 'You have not reviewed any decision yet. Start from the Overview.'),
@@ -879,7 +881,7 @@ async function viewFindings(main) {
       h('button', { class: 'btn', onclick: () => copy(d.markdown) }, 'Copy the summary'),
       h('span', { class: 'tiny', id: 'copied' }, ''))));
   for (const [stage, s] of Object.entries(d.stages)) {
-    if (!s.reviewed && !s.criteria.length) continue;
+    if (stage === 'parse_flags' || (!s.reviewed && !s.criteria.length)) continue;
     const card = h('div', { class: 'card' }, h('h2', {}, STAGE_NAME[stage][0].toUpperCase() + STAGE_NAME[stage].slice(1)),
       h('table', { class: 'plain' }, h('tr', {}, h('th', {}, 'Group'), h('th', { class: 'num' }, 'Decisions'), h('th', { class: 'num' }, 'Reviewed'), h('th', { class: 'num' }, 'Agreed')),
         s.lanes.filter((l) => l.size).map((l) => h('tr', {}, h('td', {}, l.label), h('td', { class: 'num' }, l.size), h('td', { class: 'num' }, l.reviewed),
@@ -904,7 +906,75 @@ async function viewFindings(main) {
     if (s.disagree || s.criteria.length) add(card, h('p', { class: 'tiny' }, `Changing a criterion here is an amendment, and it re-opens all ${fmt(s.decisions)} ${STAGE_NAME[stage]} decisions${S.ov.pilot ? '' : ', which the judges then decide again'}.`));
     add(page, card);
   }
+  const flags = d.stages.parse_flags || [];
+  if (flags.length) {
+    add(page, h('div', { class: 'card' }, h('h2', {}, 'Parses you flagged as wrong'),
+      h('p', { class: 'small muted' }, 'A flag says what the judge read was wrong, not how it judged, so no criteria edit fixes it. After the review the agent asks what to do about each one.'),
+      h('ul', { class: 'clean small' }, flags.map((f) => h('li', {},
+        h('div', {}, `${f.pmid}: ${f.title || ''}`),
+        h('div', { class: 'tiny' }, `Parsed by ${f.parsed_by} · ${f.issue_text}` + (f.analyses.length ? ` · ${f.analyses.join('; ')}` : '') + (f.note ? ` · “${f.note}”` : '')),
+        h('div', { class: 'tiny muted' }, parseNext(f)))))));
+  }
   set(main, page);
+}
+
+// What a parse flag leads to, in the words the agent will use after the review.
+function parseNext(f) {
+  if (f.reparse_requested) return 'Reparse requested: judges read the article and extract its tables.';
+  if (f.parsed_by === 'neurostore') {
+    const a = f.article || {};
+    const where = a.pmcid ? `It is in PMC (${a.pmcid}), so its article can be fetched.`
+      : a.local_sources && a.local_sources.length ? `Not in PMC; its article must be in a local folder (${a.local_sources.join(', ')}).`
+      : 'Not in PMC: a reparse needs you to supply its full text in a local folder.';
+    return `The agent will offer to reparse it from its article, judged then in full-text mode. ${where} The flag can also go to NeuroStore.`;
+  }
+  return 'Parsed by this review: the agent will ask you what is wrong, to fix the extraction instructions.';
+}
+
+// Flag a study's parse as wrong, whoever made it (NeuroStore, a records folder, or the judges).
+function parsePanel(pmid) {
+  const body = h('div', {}, h('p', { class: 'muted small' }, 'Loading…'));
+  const box = h('details', { class: 'section parse' }, h('summary', {}, 'Was this study parsed wrongly?'), body);
+  let loaded = false;
+  box.addEventListener('toggle', async () => {
+    if (!box.open || loaded) return;
+    loaded = true;
+    try { fill(await api('parse/' + pmid)); } catch (e) { set(body, h('p', { class: 'muted small' }, 'This study has no parsed analyses.')); }
+  });
+  function fill(d) {
+    const issue = h('select', {}, h('option', { value: '' }, 'Choose what is wrong'),
+      Object.entries(d.issues).filter(([k]) => k !== 'features' || d.parsed_by === 'neurostore')
+        .map(([k, text]) => h('option', { value: k }, text)));
+    if (d.flag) issue.value = d.flag.issue;
+    const ticks = d.analyses.map((a) => {
+      const cb = h('input', { type: 'checkbox', value: a.analysis_id });
+      cb.checked = !!(d.flag && d.flag.analysis_ids.includes(a.analysis_id));
+      return [cb, h('label', { class: 'small' }, cb, ` ${a.name || a.analysis_id}` + (a.n_points ? ` (${plural(a.n_points, 'peak')})` : ''))];
+    });
+    const note = h('textarea', { rows: 3, placeholder: 'What is wrong, in a sentence: for example "Table 1 has Reduce > Maintain and Maintain > Reduce blocks; they were merged."' });
+    note.value = (d.flag && d.flag.note) || '';
+    const status = h('span', { class: 'tiny' }, '');
+    const save = async (withdraw) => {
+      if (!withdraw && !issue.value) { status.textContent = 'Choose what is wrong first.'; return; }
+      try {
+        const out = await api('parse-flag', { pmid, issue: withdraw ? null : issue.value, note: note.value,
+          analysis_ids: withdraw ? [] : ticks.filter(([cb]) => cb.checked).map(([cb]) => cb.value) });
+        S.ovStale = true;
+        fill(out);
+      } catch (e) { banner(e.message); }
+    };
+    const who = { neurostore: "NeuroStore's parse", records: 'the records folder', judges: "this review's judges" }[d.parsed_by] || d.parsed_by;
+    set(body,
+      h('p', { class: 'small muted' }, `The analyses were parsed by ${who}. Flag the parse when what the judge read was wrong, for example two contrasts merged into one analysis. A flag never changes a decision.`),
+      d.flag ? h('p', { class: 'flag' }, `⚠ Flagged: ${d.issues[d.flag.issue]}` + (d.flag.current ? '' : ' (about an earlier parse; this study has been reparsed since)')) : null,
+      h('div', { class: 'row' }, issue),
+      ticks.length ? h('div', { class: 'ticks' }, h('div', { class: 'tiny muted' }, 'Which analyses (optional):'), ticks.map(([, label]) => h('div', {}, label))) : null,
+      note,
+      h('div', { class: 'row' }, h('button', { class: 'btn small', onclick: () => save(false) }, d.flag ? 'Update the flag' : 'Flag the parse'),
+        d.flag ? h('button', { class: 'btn small', onclick: () => save(true) }, 'Withdraw the flag') : null, status),
+      d.flag ? h('p', { class: 'tiny muted' }, parseNext({ ...d.flag, parsed_by: d.parsed_by, article: d.article, reparse_requested: d.reparse_requested })) : null);
+  }
+  return box;
 }
 function criterionBlock(stage, c) {
   let notebox = null;

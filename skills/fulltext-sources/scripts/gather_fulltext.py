@@ -245,8 +245,11 @@ class NeuroStoreRecordSource:
     record is not an article, so docnorm's length check does not apply to it."""
     name = "neurostore"
 
-    def __init__(self, review_dir: Path):
+    def __init__(self, review_dir: Path, reparse: Iterable[str] = ()):
         self.folder = review_dir / "neurostore"
+        # Studies the user had reparsed from their article: their record is skipped, so the next
+        # source (PMC, a local folder) supplies the article.
+        self.reparse = {str(p) for p in reparse}
         index = self.folder / "text_records.json"
         if not index.exists():
             raise SystemExit("fulltext source neurostore: no records yet; run "
@@ -254,6 +257,8 @@ class NeuroStoreRecordSource:
         self.studies = json.loads(index.read_text()).get("studies") or {}
 
     def fetch(self, pmid: str) -> dict:
+        if pmid in self.reparse:
+            return {"result": "not_found", "reason": "reparse requested: read from the article"}
         entry = self.studies.get(pmid)
         if entry is None:
             return {"result": "not_found", "reason": "not looked up by `neurostore.py records`; run it again"}
@@ -289,7 +294,8 @@ def build_sources(spec: dict, review_dir: Path, records: Dict[str, dict], http: 
             sources.append(PMCSource(review_dir, records, http=http, api_key=os.environ.get("NCBI_API_KEY"),
                                      email=(spec.get("search") or {}).get("email")))
         elif s.get("type") == "neurostore":
-            sources.append(NeuroStoreRecordSource(review_dir))
+            ns = (spec.get("extraction") or {}).get("neurostore") or {}
+            sources.append(NeuroStoreRecordSource(review_dir, ns.get("reparse") or []))
         elif s.get("type") == "local":
             if s.get("format") == "elsevier" and not docnorm.elsevier_available():
                 raise SystemExit(f"source {s.get('name') or s['path']}: {docnorm.ELSEVIER_INSTALL}")

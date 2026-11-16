@@ -443,3 +443,58 @@ def test_a_disagreement_names_the_decision_it_stands_for():
     assert pilot.implied_decision("selection", "include") == "exclude"
     assert pilot.implied_decision("abstract", "uncertain") == "exclude"
     assert pilot.implied_decision("fulltext", "exclude") == "include"
+
+
+def test_a_parse_is_flagged_whoever_made_it_and_the_flag_never_changes_a_decision(review):
+    snap = page.Snapshot(review)
+    before = (review / "decisions" / "selection.jsonl").read_text()
+    view = snap.parse_view("10000000")
+    assert view["parsed_by"] == "judges" and len(view["analyses"]) == 3 and view["flag"] is None
+    out = snap.flag_parse({"pmid": "10000000", "issue": "merged", "analysis_ids": ["10000000-0"],
+                           "note": "Table 1 has two directions"})
+    assert out["flag"] == {"issue": "merged", "analysis_ids": ["10000000-0"], "note": "Table 1 has two directions",
+                           "current": True}
+    assert (review / "decisions" / "selection.jsonl").read_text() == before
+    snap = page.Snapshot(review)
+    [f] = snap.findings()["parse_flags"]
+    assert f["pmid"] == "10000000" and f["parsed_by"] == "judges" and f["analyses"] == ["food > neutral"]
+    assert "## Parses flagged as wrong" in snap.findings_markdown()
+    assert page.report(snap, False)["parse_flags"][0]["issue"] == "merged"
+    assert any("you flagged its parse" in x for it in snap.items("fulltext") if it["pmid"] == "10000000"
+               for x in it["flags"])
+    snap.flag_parse({"pmid": "10000000", "issue": None})              # withdrawn
+    assert page.Snapshot(review).findings()["parse_flags"] == []
+
+
+def test_a_parse_flag_needs_analyses_and_a_known_issue(review):
+    snap = page.Snapshot(review)
+    with pytest.raises(ledger.LedgerError, match="no parsed analyses"):
+        snap.flag_parse({"pmid": "10000003", "issue": "merged"})
+    with pytest.raises(ledger.LedgerError, match="issue must be one of"):
+        snap.flag_parse({"pmid": "10000000", "issue": "wrong"})
+    with pytest.raises(ledger.LedgerError, match="no analysis"):
+        snap.flag_parse({"pmid": "10000000", "issue": "merged", "analysis_ids": ["10000000-9"]})
+
+
+def test_the_parse_report_and_a_reparse_supersede_the_flag(review):
+    pilot.cmd_flag_parse(ledger.Review(review), "10000001", "contrast", [], "rest > task is task > rest")
+    report = pilot.cmd_parse_report(ledger.Review(review))
+    assert report["flags"] == 1 and report["reparsed"] == 0
+    md = (review / "results" / "parse_report.md").read_text()
+    assert "## 10000001" in md and "rest > task is task > rest" in md
+    # The study is parsed again: the flag is about a parse the review no longer uses.
+    a = json.loads((review / "analyses" / "10000001.json").read_text())
+    a["analyses"][0]["points"] = [dict(a["analyses"][0]["points"][0], xyz=[9, 9, 9])]
+    (review / "analyses" / "10000001.json").write_text(json.dumps(a))
+    flags = pilot.parse_flags(ledger.Review(review))
+    assert flags["10000001"]["current"] is False
+    assert pilot.cmd_parse_report(ledger.Review(review))["reparsed"] == 1
+
+
+def test_the_page_serves_and_takes_parse_flags(server, review):
+    status, body, _ = call(server, "/api/parse/10000000")
+    assert status == 200 and body["parsed_by"] == "judges"
+    status, body, _ = call(server, "/api/parse-flag", {"pmid": "10000000", "issue": "missing", "note": "Table 2"})
+    assert status == 200 and body["flag"]["issue"] == "missing"
+    rows = [json.loads(line) for line in (review / "pilot" / "parse_flags.jsonl").read_text().splitlines()]
+    assert rows[-1]["via"] == "page" and rows[-1]["parsed_by"] == "judges"

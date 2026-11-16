@@ -11,6 +11,8 @@ the criterion that was misapplied, and can note what a criterion should say.
 What it writes, all under REVIEW/pilot/ (nothing else in the review changes):
 - feedback.jsonl          one verdict per line, marked `via: page` (pilot.py's format);
 - criterion_notes.jsonl   the user's notes on criteria;
+- parse_flags.jsonl       studies whose analyses the user says were parsed wrongly, by whoever
+                          parsed them (pilot.py's format; see pilot.py flag-parse);
 - findings.md             a readable summary, written when the user clicks "Finish review".
 
 A verdict never changes a decision: only judges and the ledger decide. Disagreements become a
@@ -209,6 +211,7 @@ class Snapshot:
         index = self.root / "neurostore" / "text_records.json"
         self.text_records = (json.loads(index.read_text()).get("studies") or {}) \
             if self.records_mode and index.exists() else {}
+        self.flags = pilot.parse_flags(rv)
         self._checks: Optional[List[dict]] = None
         self.verdicts: Dict[tuple, dict] = {}
         for r in ledger.read_jsonl(pilot.feedback_path(rv)):
@@ -282,6 +285,8 @@ class Snapshot:
                         it["flags"].append(f"a quote was not found in the {'record' if it['record'] else 'paper'}")
                     if r.get("text_view") == "trimmed":
                         it["flags"].append("judged on the trimmed view")
+                    if pmid in self.flags:
+                        it["flags"].append("you flagged its parse: " + pilot.PARSE_ISSUES[self.flags[pmid]["issue"]])
                     it["lane"] = "incomplete" if r["decision"] == "incomplete" else \
                         "check" if r.get("ungrounded_evidence") else "close" if it["close"] else \
                         ("excluded" if excluded else "included")
@@ -596,7 +601,8 @@ class Snapshot:
                 "close": {s: sum(1 for it in self.items(s) if it["close"]) for s in pilot.STAGES},
                 "known": self.known_view(), "checks": [] if pilot_run else self.checks(),
                 "lanes": {s: self.lane_counts(s) for s in pilot.STAGES}, "superseded": superseded,
-                "neurostore_records": self.records_view()}
+                "neurostore_records": self.records_view(),
+                "parse_flags": len(self.flags)}
 
     def records_view(self) -> Optional[dict]:
         """In a records review: how many studies were judged from NeuroStore's records and how many
@@ -753,6 +759,31 @@ class Snapshot:
             out.append({"id": lane, "label": label, "hint": hint, "size": len(rows), "reviewed": reviewed})
         return out
 
+    # ----------------------------------------------------------- parse flags
+    def parse_view(self, pmid: str) -> dict:
+        """Who parsed a study's analyses, its current flag, and whether a reparse could read its article."""
+        origin = pilot.parse_origin(self.rv, pmid)
+        if origin is None:
+            raise ledger.LedgerError(f"{pmid} has no parsed analyses")
+        a = self.analyses(pmid) or {"analyses": []}
+        flag = self.flags.get(pmid)
+        return {"pmid": pmid, "parsed_by": origin["parsed_by"], "issues": pilot.PARSE_ISSUES,
+                "analyses": [{"analysis_id": x["analysis_id"], "name": x.get("name"), "table": x.get("table_label"),
+                              "n_points": x.get("n_points")} for x in a["analyses"]],
+                "flag": None if flag is None else {k: flag.get(k) for k in ("issue", "analysis_ids", "note", "current")},
+                "reparse_requested": pmid in self.rv.reparse,
+                "article": pilot.article_route(self.rv, pmid) if origin["parsed_by"] == "neurostore" else None}
+
+    def flag_parse(self, body: dict) -> dict:
+        pmid = str(body.get("pmid") or "")
+        issue = body.get("issue") or None
+        row = pilot.flag_row(self.rv, pmid, issue, [str(x) for x in body.get("analysis_ids") or []],
+                             (body.get("note") or "").strip() or None, via="page")
+        ledger.append_jsonl(pilot.parse_flags_path(self.rv), [row])
+        self.flags = pilot.parse_flags(self.rv)
+        self._items.pop("fulltext", None)
+        return self.parse_view(pmid)
+
     # -------------------------------------------------------------- verdicts
     def record(self, body: dict) -> dict:
         stage, pmid = body.get("stage"), str(body.get("pmid") or "")
@@ -838,6 +869,18 @@ class Snapshot:
                           "criteria": [{"id": c, "text": texts.get(c), "items": by_criterion.get(c, []),
                                         "note": notes.get(stage, {}).get(c)} for c in ids],
                           "all_criteria": texts}
+        out["parse_flags"] = self.flag_findings()
+        return out
+
+    def flag_findings(self) -> List[dict]:
+        """The user's parse flags, with what each one leads to after the review."""
+        out = []
+        for pmid, f in sorted(self.flags.items(), key=lambda kv: int(kv[0])):
+            names = [self._analysis_name(pmid, a) or a for a in f["analysis_ids"]]
+            out.append(dict(self._study(pmid), issue=f["issue"], issue_text=pilot.PARSE_ISSUES[f["issue"]],
+                            note=f.get("note"), parsed_by=f["parsed_by"], analyses=names, current=f["current"],
+                            reparse_requested=pmid in self.rv.reparse,
+                            article=pilot.article_route(self.rv, pmid) if f["parsed_by"] == "neurostore" else None))
         return out
 
     def findings_markdown(self) -> str:
@@ -867,6 +910,14 @@ class Snapshot:
                                f"{it['note'] or 'no note'}. {it['title']}")
             out += ["", f"Changing these criteria is an amendment that re-opens all {s['decisions']} "
                         f"{stage} decisions.", ""]
+        if f["parse_flags"]:
+            out += ["## Parses flagged as wrong", "",
+                    "A flag says what a judge read was wrong, not how it judged it, so no criteria edit fixes it.", ""]
+            for it in f["parse_flags"]:
+                what = f" ({', '.join(it['analyses'])})" if it["analyses"] else ""
+                out.append(f"- {it['pmid']}, parsed by {it['parsed_by']}: {it['issue_text']}{what}. "
+                           f"{it['note'] or 'no note'}. {it['title']}")
+            out.append("")
         return "\n".join(out) + "\n"
 
 
@@ -937,6 +988,8 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(snap.fulltext_detail(parts[2]))
                 elif parts[0] == "detail" and len(parts) == 3 and parts[1] == "selection":
                     self._json(snap.selection_detail(parts[2]))
+                elif parts[0] == "parse" and len(parts) == 2:
+                    self._json(snap.parse_view(parts[1]))
                 elif parts[0] == "text" and len(parts) == 2:
                     self._json(snap.text(parts[1]))
                 elif parts == ["targets"]:
@@ -967,6 +1020,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"recorded": snap.agree_rest(str(body.get("pmid") or ""))})
         elif self.path == "/api/criterion-note":
             self._json(snap.note(body))
+        elif self.path == "/api/parse-flag":
+            self._json(snap.flag_parse(body))
         elif self.path == "/api/reload":
             snap.load()
             self._json({"reloaded": True})
@@ -1004,7 +1059,9 @@ def report(snap: Snapshot, finished: bool) -> dict:
                                                                                  "judged", "note")}
                                                                                for it in c["items"]]}
                                                           for c in v["criteria"]}}
-                       for s, v in f.items()},
+                       for s, v in f.items() if s in pilot.STAGES},
+            "parse_flags": [{k: it.get(k) for k in ("pmid", "issue", "note", "parsed_by", "analyses", "current",
+                                                     "reparse_requested", "article")} for it in f["parse_flags"]],
             "findings_file": str(pilot.feedback_path(snap.rv).parent / "findings.md") if finished else None}
 
 

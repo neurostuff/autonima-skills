@@ -632,3 +632,69 @@ def test_combined_mode_reads_the_record_and_each_analysis_by_its_features(review
     a1, a2 = item["analyses"]
     assert a1["analysis_id"] == "11111111-a1" and "Model fit over: whole brain" in a1["description"]
     assert "No features were extracted" in a2["description"]
+
+
+def _reparse_review(review, fapi, tmp_path, reparse=True, sources="    - type: neurostore\n    - type: local\n"):
+    """A records review, combined mode, with study 11111111's NeuroStore parse sent back to its article."""
+    folder = tmp_path / "articles"
+    folder.mkdir(exist_ok=True)
+    (folder / "11111111.html").write_text("<html><body>" + "<p>Methods. Reappraise versus look.</p>" * 200
+                                          + "<table><caption>Table 1. Peaks</caption><tr><th>x</th><th>y</th><th>z</th></tr>"
+                                            "<tr><td>1</td><td>2</td><td>3</td></tr></table></body></html>")
+    records = _records_review(review, sources + (f"      path: {folder}\n" if "local" in sources else ""))
+    yaml = (review / "review.yaml").read_text().replace(
+        "fulltext: {inclusion: [Whole brain]}", "fulltext: {inclusion: [Whole brain], select_analyses: true}")
+    if reparse:
+        yaml = yaml.replace("extraction:\n  neurostore: {}", 'extraction:\n  neurostore: {reparse: ["11111111"]}')
+    (review / "review.yaml").write_text(yaml + "selection:\n  targets:\n    - {name: regulate, inclusion: [Regulation contrast]}\n")
+    return records
+
+
+def _through_retrieval(review, records):
+    assert quiet(ledger.main, ["register", str(review)]) == 0
+    rv = ledger.Review(review)
+    (review / "decisions").mkdir(exist_ok=True)
+    rows = [{"stage": "abstract", "pmid": p, "decision": "include", "criteria": {"I1": "met"}, "reason": "x",
+             "criteria_hash": rv.criteria["abstract"]["hash"], "input_hash": rv.input_hash("abstract", p),
+             "protocol_version": 1} for p in PMIDS]
+    (review / "decisions" / "abstract.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    ns.cmd_records(review, ns.Client())
+    gather.write_index(review, gather.gather(review, PMIDS, gather.build_sources(ns.load_spec(review), review, records)))
+
+
+def test_a_reparsed_study_is_read_from_its_article_and_extracted_by_judges(review, fapi, tmp_path):
+    records = _reparse_review(review, fapi, tmp_path)
+    _through_retrieval(review, records)
+    index = {e["pmid"]: e for e in ledger.read_jsonl(review / "fulltext" / "index.jsonl")}
+    assert index["11111111"]["source"].startswith("local")
+    assert index["11111111"]["attempts"][0]["reason"] == "reparse requested: read from the article"
+    rv = ledger.Review(review)
+    report = ledger.cmd_import_analyses(rv, "neurostore")
+    assert report["reparse"] == ["11111111"] and report["imported"] == 0
+    # Combined mode: the judges extract it after retrieval, before full-text screening.
+    assert ledger.Review(review).pending("fulltext") == []
+    paths = ledger.cmd_batches(ledger.Review(review), "extraction", 1, None, False)
+    assert [json.loads(p.read_text())["items"][0]["pmid"] for p in paths] == ["11111111"]
+    ext = ledger.cmd_status(ledger.Review(review))["extraction"]
+    assert ext["reparse"] == {"studies": 1, "pending": 1, "without_text": 0}
+
+
+def test_a_reparse_moves_only_that_studys_hashes(review, fapi, tmp_path):
+    records = _reparse_review(review, fapi, tmp_path, reparse=False)
+    _through_retrieval(review, records)
+    before = ledger.Review(review)
+    hashes = {s: before.criteria[s]["hash"] for s in ledger.STAGES}
+    inputs = {p: before.input_hash("extraction", p) for p in PMIDS}
+    yaml = (review / "review.yaml").read_text().replace(
+        "extraction:\n  neurostore: {}", 'extraction:\n  neurostore: {reparse: ["22222222"]}')
+    (review / "review.yaml").write_text(yaml)
+    after = ledger.Review(review)
+    assert {s: after.criteria[s]["hash"] for s in ledger.STAGES} == hashes
+    changed = {p for p in PMIDS if after.input_hash("extraction", p) != inputs[p]}
+    assert changed <= {"22222222"}
+
+
+def test_a_reparse_needs_somewhere_to_read_the_article(review, fapi, tmp_path):
+    _reparse_review(review, fapi, tmp_path, sources="    - type: neurostore\n")
+    with pytest.raises(ledger.LedgerError, match="nothing after neurostore"):
+        ledger.Review(review)
