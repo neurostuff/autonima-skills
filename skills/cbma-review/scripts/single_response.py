@@ -724,12 +724,12 @@ def cli_warning_event(event):
     return item.get('type') == 'error' and any(w.fullmatch(item.get('message', '')) for w in CLI_WARNINGS)
 
 
-def run_process(cmd, prompt, directory, env, timeout=None, output='cli_result.json'):
+def run_process(cmd, prompt, directory, env, timeout=None, output='cli_result.json', cwd=None):
     """Stream CLI output to durable files, so timeouts/crashes retain received usage.
     The CLI gets its own process group, so a timeout also stops anything it started."""
     with (Path(directory) / output).open('w') as stdout, (Path(directory) / 'stderr.txt').open('w') as stderr:
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=stdout, stderr=stderr,
-                                text=True, env=env, start_new_session=True)
+                                text=True, env=env, cwd=cwd, start_new_session=True)
         try:
             proc.communicate(input=prompt, timeout=timeout)
         except BaseException:
@@ -909,3 +909,166 @@ def codex(prepared, command, model, effort, timeout, directory=None):
         usage, reported = event_usage(directory / 'events.jsonl')
         finish_attempt(directory, status=status, error=error, recovery=recovery,
                        usage=usage if reported else None, usage_reported=reported)
+
+
+_GEMINI_THINKING_LEVEL = {'low': 'LOW', 'medium': 'MEDIUM', 'high': 'HIGH', 'xhigh': 'HIGH', 'max': 'HIGH'}
+_GEMINI_THINKING_BUDGET = {'low': 1024, 'medium': 8192, 'high': 24576, 'xhigh': 24576, 'max': 24576}
+
+
+def _gemini_thinking_config(model, effort):
+    """Map judge effort to Gemini's thinkingConfig (thinkingBudget for 2.5, thinkingLevel for 3+)."""
+    if not effort or effort == 'default':
+        return None
+    if re.search(r'gemini-2\.5', model or '', re.I):
+        budget = _GEMINI_THINKING_BUDGET.get(effort)
+        return {'thinkingBudget': budget} if budget is not None else None
+    level = _GEMINI_THINKING_LEVEL.get(effort)
+    return {'thinkingLevel': level} if level is not None else None
+
+
+def gemini_usage(logged):
+    """Aggregate token usage reported by `gemini --output-format json` across models."""
+    if not isinstance(logged, dict):
+        return None, False, None
+    stats = logged.get('stats')
+    models = stats.get('models') if isinstance(stats, dict) else None
+    if not isinstance(models, dict) or not models:
+        return None, False, None
+    usage = collections.Counter()
+    reported = False
+    for entry in models.values():
+        tokens = entry.get('tokens') if isinstance(entry, dict) else None
+        if not isinstance(tokens, dict):
+            continue
+        reported = True
+        inp = tokens.get('input') if type(tokens.get('input')) is int else tokens.get('prompt')
+        if type(inp) is int:
+            usage['input_tokens'] += inp
+        if type(tokens.get('candidates')) is int:
+            usage['output_tokens'] += tokens['candidates']
+        if type(tokens.get('cached')) is int:
+            usage['cached_input_tokens'] += tokens['cached']
+        if type(tokens.get('thoughts')) is int:
+            usage['thoughts_tokens'] += tokens['thoughts']
+        if type(tokens.get('total')) is int:
+            usage['total_tokens'] += tokens['total']
+    return (dict(usage) if reported else None), reported, models
+
+
+def _gemini_used_tools(logged):
+    stats = logged.get('stats') if isinstance(logged, dict) else None
+    if not isinstance(stats, dict):
+        return False
+    tools = stats.get('tools')
+    if isinstance(tools, dict) and any(
+            type(tools.get(k)) is int and tools[k] > 0
+            for k in ('totalCalls', 'totalSuccess', 'totalFail')):
+        return True
+    models = stats.get('models')
+    if isinstance(models, dict):
+        for entry in models.values():
+            tokens = entry.get('tokens') if isinstance(entry, dict) else None
+            if isinstance(tokens, dict) and type(tokens.get('tool')) is int and tokens['tool'] > 0:
+                return True
+    return False
+
+
+def gemini(prepared, command, model, effort, timeout, directory=None):
+    """One tool-free `gemini` headless turn. `command` is the CLI (`gemini`, or a wrapper that
+    forwards its arguments to it).
+
+    Isolates each attempt with `GEMINI_SYSTEM_MD` (system prompt + stage skill + schema) and
+    `GEMINI_CLI_SYSTEM_SETTINGS_PATH` (empty core tools allowlist, no MCP servers, hooks off,
+    single session turn, and thinkingConfig mapped from effort), running with cwd=directory so
+    workspace context files cannot leak into the judge.
+    """
+    directory = attempt(prepared, 'gemini', model, effort, directory)
+    system = directory / 'system.md'
+    system.write_text(prepared['system'])
+    settings = {
+        'tools': {'core': []},
+        'mcp': {'allowed': []},
+        'hooksConfig': {'enabled': False},
+        'model': {'maxSessionTurns': 1},
+    }
+    thinking = _gemini_thinking_config(model, effort)
+    if thinking:
+        settings['modelConfigs'] = {
+            'customOverrides': [{
+                'match': {'model': model},
+                'modelConfig': {'generateContentConfig': {'thinkingConfig': thinking}},
+            }],
+        }
+    settings_path = directory / 'gemini_settings.json'
+    settings_path.write_text(json.dumps(settings, indent=2) + '\n')
+    cmd = list(command) + [
+        '-p', 'Judge the supplied batch items and return only the JSON response.',
+        '-m', model, '--output-format', 'json', '-e', 'none',
+    ]
+    env = dict(
+        os.environ,
+        CBMA_BATCH_JUDGE='1',
+        GEMINI_SYSTEM_MD=str(system),
+        GEMINI_CLI_SYSTEM_SETTINGS_PATH=str(settings_path),
+    )
+    status, error, logged = 'failed', None, {}
+    recovery = None
+    try:
+        if not prepared['ready']:
+            raise ValueError('no readable items; see input_manifest.json')
+        code = run_process(cmd, prepared['prompt'], directory, env, timeout, cwd=directory)
+        raw = (directory / 'cli_result.json').read_text()
+        try:
+            logged = json.loads(raw) if raw.strip() else {}
+        except ValueError:
+            if code:
+                raise ValueError(_combined_cli_error(directory, raw))
+            raise
+        if not isinstance(logged, dict):
+            if code:
+                raise ValueError(_combined_cli_error(directory, raw))
+            raise ValueError('CLI result is not an object')
+        if code or logged.get('error'):
+            err_obj = logged.get('error')
+            if isinstance(err_obj, dict):
+                err_text = err_obj.get('message') or json.dumps(err_obj)
+            else:
+                err_text = str(err_obj or '')
+            raise ValueError(_combined_cli_error(directory, err_text))
+        if _gemini_used_tools(logged):
+            raise ValueError('judge used a tool; output not saved')
+        response = parse_reply(logged.get('response'))
+        if isinstance(response, dict):
+            response.setdefault('unresolved', [])
+        atomic_json(directory / 'response.json', json.dumps(response, ensure_ascii=False))
+        recovery = save(prepared, response)
+        atomic_json(directory / 'recovery.json', json.dumps(recovery))
+        if not recovery['items_saved']:
+            if recovery.get('context_requests'):
+                status = 'context_requested'
+                return recovery
+            raise ValueError('no completed judgments; leave pending')
+        status = 'partial' if recovery['pending_pmids'] or recovery['unreadable'] else 'completed'
+        return recovery
+    except BaseException as exc:
+        error = f'{type(exc).__name__}: {exc}'
+        if isinstance(exc, subprocess.TimeoutExpired):
+            status = 'timeout'
+            _refund_context_expansions(prepared)
+        else:
+            import stage_bookkeeping as _bk
+            if _bk.provider_blocked(error):
+                _refund_context_expansions(prepared)
+        raise
+    finally:
+        if not isinstance(logged, dict) or not logged:
+            try:
+                raw = (directory / 'cli_result.json').read_text()
+                logged = json.loads(raw) if raw.strip() else {}
+            except (OSError, ValueError):
+                logged = {}
+        if not isinstance(logged, dict):
+            logged = {}
+        usage, reported, model_usage = gemini_usage(logged)
+        finish_attempt(directory, status=status, error=error, recovery=recovery,
+                       usage=usage, usage_reported=reported, model_usage=model_usage)

@@ -2,7 +2,7 @@
 # Install autonima-skills into a workspace (the folder where you keep your reviews).
 #   ./install.sh [WORKSPACE] [--no-env]      (default: the current directory)
 #
-# 1. Links the skills into .claude/skills (Claude Code) and .agents/skills (Codex).
+# 1. Links the skills into .claude/skills (Claude Code) and .agents/skills (Codex and Gemini CLI).
 # 2. Copies the agent definitions into .claude/agents.
 # 3. Builds WORKSPACE/.venv from the package's uv.lock (uv if installed, else python3 -m venv
 #    and the pinned requirements.lock.txt), so every review runs on the tested versions and

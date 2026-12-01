@@ -160,7 +160,8 @@ If `REVIEW/review.yaml` exists, run `LEDGER init REVIEW` and continue from
    - **Record it in `review.yaml` under `judges: {harness, model}`.** It is registered
      with the protocol and automatically used and enforced by `run_stage.py` across
      resumed or compacted sessions so a review never silently switches judges midway.
-   - **With Codex,** ask for a model id and set `judges: {harness: codex, model: ...}`.
+   - **With Codex or Gemini CLI,** ask for a model id and set
+     `judges: {harness: codex, model: ...}` or `judges: {harness: gemini, model: ...}`.
 3. **Scope:** the question, the population, and the meta-analytic targets.
    - **Ask once about neighbouring scope.** When an adjacent paradigm shares the design of
      the one the user named, ask whether it belongs, as its own target, pooled, or out of
@@ -354,7 +355,7 @@ version judged, and the export carries the same record.
 
 Every judged stage (abstract, fulltext, extraction, selection) is run by
 `scripts/run_stage.py`. For each batch it starts a fresh, tool-free judge session of
-the harness's CLI (`claude -p`, or `codex exec`), supplies the stage skill and the
+the harness's CLI (`claude -p`, `codex exec`, or `gemini -p`), supplies the stage skill and the
 complete inputs inline, and takes back one JSON response, which the ledger
 validates. It then ingests, retries what was rejected, and prints one JSON summary.
 
@@ -371,11 +372,11 @@ user chose another. It is never your own model by default.
 The runner runs the script, audits the stage, and returns a short report, so your
 context grows by one report per stage.
 
-**Codex, or no subagents: run the script yourself.**
+**Codex, Gemini CLI, or no subagents: run the script yourself.**
 
 ```bash
 PYTHON SKILLS/cbma-review/scripts/run_stage.py REVIEW --stage <stage> --model <model id> \
-    --harness codex [--size <n>] [--limit N]
+    --harness <codex|gemini> [--size <n>] [--limit N]
 ```
 
 Then do the stage's audit (below) yourself.
@@ -530,7 +531,7 @@ results/                    prisma.json, criteria.json, nimads/, meta/
 
 ## Appendix: fallback without a judge CLI
 
-Use this only when neither `claude` nor `codex` can be run from a shell. Judges then
+Use this only when none of `claude`, `codex`, or `gemini` can be run from a shell. Judges then
 read their inputs from files, which costs more tokens than the script's inline inputs.
 
 1. **Make batches.** `LEDGER batches REVIEW --stage <stage> --size <n>`. Only pending
