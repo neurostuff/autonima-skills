@@ -52,8 +52,8 @@ TOOL = "autonima-skills"
 Http = Callable[[str, Dict[str, str]], bytes]
 
 
-def _default_http(url: str, data: Dict[str, str]) -> bytes:
-    req = urllib.request.Request(url, data=urllib.parse.urlencode(data).encode(),
+def _default_http(url: str, data: Dict[str, object]) -> bytes:
+    req = urllib.request.Request(url, data=urllib.parse.urlencode(data, doseq=True).encode(),
                                  headers={"User-Agent": TOOL})
     with urllib.request.urlopen(req, timeout=90) as resp:
         return resp.read()
@@ -73,7 +73,7 @@ class PMCSource:
         self.interval = 0.11 if api_key else 0.34
         self._last = 0.0
 
-    def _call(self, endpoint: str, params: Dict[str, str]) -> bytes:
+    def _call(self, endpoint: str, params: Dict[str, object]) -> bytes:
         params = dict(params, tool=TOOL)
         if self.email:
             params["email"] = self.email
@@ -98,7 +98,11 @@ class PMCSource:
         raise RuntimeError("unreachable")
 
     def prefetch_pmcids(self, pmids: List[str]) -> None:
-        """Batch-resolve PMCIDs for PMIDs missing one in search records (200 per elink call)."""
+        """Batch-resolve PMCIDs for PMIDs missing one in search records (200 per elink call).
+
+        Passes repeated id= parameters (NCBI one-to-one mode) so each PMID gets its own linkset.
+        Only caches PMIDs that explicitly appear as a single-ID linkset; any PMID omitted or
+        returned in a grouped linkset stays uncached and falls back to per-PMID lookup."""
         missing = [p for p in pmids if not (self.records.get(p) or {}).get("pmcid")]
         if not hasattr(self, "_elink_cache"):
             self._elink_cache: Dict[str, Optional[str]] = {}
@@ -106,18 +110,21 @@ class PMCSource:
         for i in range(0, len(missing), 200):
             chunk = missing[i:i + 200]
             try:
-                data = json.loads(self._call("elink", {"dbfrom": "pubmed", "db": "pmc", "id": ",".join(chunk),
+                data = json.loads(self._call("elink", {"dbfrom": "pubmed", "db": "pmc", "id": chunk,
                                                        "linkname": "pubmed_pmc", "retmode": "json"}))
             except Exception:  # noqa: BLE001 -- fall back to per-PMID lookup inside fetch()
                 continue
-            for p in chunk:
-                self._elink_cache[p] = None
             for linkset in data.get("linksets", []):
                 ids = linkset.get("ids") or []
-                src_pmid = str(ids[0]) if len(ids) == 1 else None
+                if len(ids) != 1:
+                    continue
+                src_pmid = str(ids[0])
+                pmcid = None
                 for db in linkset.get("linksetdbs", []):
-                    if db.get("links") and src_pmid:
-                        self._elink_cache[src_pmid] = f"PMC{db['links'][0]}"
+                    if db.get("links"):
+                        pmcid = f"PMC{db['links'][0]}"
+                        break
+                self._elink_cache[src_pmid] = pmcid
 
     def pmcid_for(self, pmid: str) -> Optional[str]:
         pmcid = (self.records.get(pmid) or {}).get("pmcid")

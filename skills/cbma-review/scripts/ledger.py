@@ -173,6 +173,8 @@ def load_spec(review: Path) -> dict:
 
 # What a full-text judge reads: the whole normalized text, or the trimmed view (trim.py).
 FULLTEXT_VIEWS = {"full", "trimmed"}
+# What a selection judge reads: the focused selection view (Methods+Results+table notes) or full text.
+SELECTION_VIEWS = {"full", "focused"}
 
 _ALLOWED = {
     "": {"name", "objective", "search", "screening", "fulltext", "extraction", "selection", "meta", "judges", "notes"},
@@ -184,7 +186,7 @@ _ALLOWED = {
     "fulltext": {"sources"},
     "extraction": {"drop_unverified", "instructions", "records", "neurostore"},
     "extraction.neurostore": {"sources", "roles", "snapshot", "fallback"},
-    "selection": {"global", "targets", "instructions"},
+    "selection": {"global", "targets", "instructions", "text"},
     "selection.global": {"inclusion", "exclusion"},
     "selection.target": {"name", "description", "inclusion", "exclusion", "instructions"},
     "meta": {"estimator", "corrector", "estimator_args", "corrector_args", "unknown_space"},
@@ -280,6 +282,8 @@ def validate_spec(spec: dict) -> None:
                               "before full-text screening, and judged extraction comes after it")
     selection = spec.get("selection") or {}
     _check_keys(selection, "selection", "selection")
+    if (selection.get("text") or "focused") not in SELECTION_VIEWS:
+        raise LedgerError(f"selection.text must be one of {sorted(SELECTION_VIEWS)}")
     _check_keys(selection.get("global") or {}, "selection.global", "selection.global")
     names = set()
     for i, t in enumerate(selection.get("targets") or []):
@@ -358,6 +362,7 @@ class Review:
         # three skill files, so each decision records that it was made this way.
         self.combined = bool((self.spec["screening"]["fulltext"] or {}).get("select_analyses"))
         self.fulltext_view = (self.spec["screening"]["fulltext"] or {}).get("text", "full")
+        self.selection_view = (self.spec.get("selection") or {}).get("text") or "focused"
         if self.combined:
             path = SKILLS_ROOT / COMBINED_SKILL / "SKILL.md"
             payload = {"combined": True, "fulltext": self.criteria["fulltext"]["payload"],
@@ -412,7 +417,19 @@ class Review:
             return sha([meta["text_sha256"], tables])
         if stage == "selection":
             path = self.root / "analyses" / f"{pmid}.json"
-            return sha(path.read_bytes()) if path.exists() else None
+            if not path.exists():
+                return None
+            analyses_hash = sha(path.read_bytes())
+            if self.selection_view == "focused":
+                doc_dir = self.doc_dir(pmid)
+                meta_path = doc_dir / "meta.json"
+                text_path = doc_dir / "text.md"
+                if meta_path.exists():
+                    meta = json.loads(meta_path.read_text())
+                    return sha([analyses_hash, meta["text_sha256"], "focused", trim.SELECTION_TEXT_VERSION])
+                if text_path.exists():
+                    return sha([analyses_hash, sha(text_path.read_bytes()), "focused", trim.SELECTION_TEXT_VERSION])
+            return analyses_hash
         raise LedgerError(stage)
 
     def valid_decisions(self, stage: str) -> Dict[tuple, dict]:
@@ -557,25 +574,33 @@ def _extraction_item(rv: Review, pmid: str) -> dict:
             "must_report": [t["table_id"] for t in tables if t["coordinate_candidate"] and not t["duplicate_of"]]}
 
 
-def _selection_item(rv: Review, pmid: str, pending_only: bool = True) -> dict:
+def _selection_item(rv: Review, pmid: str, pending_only: bool = True,
+                    existing_selection: Optional[Dict[tuple, dict]] = None) -> dict:
     a = rv.analyses(pmid)
     r = rv.records.get(pmid, {})
     d = rv.doc_dir(pmid)
     text_file = d / "text.md"
-    if text_file.exists():
-        sel_path, _ = trim.write_selection_text(d)
+    view_fields: Dict[str, Any] = {}
+    if rv.selection_view == "focused" and text_file.exists():
+        sel_path, info = trim.write_selection_text(d)
         text_file = sel_path
+        view_fields = {"full_text_file": str(d / "text.md"), "text_view": info["view"],
+                       "selection_text_version": trim.SELECTION_TEXT_VERSION}
+        if info.get("fallback"):
+            view_fields["selection_fallback"] = info["fallback"]
+    else:
+        view_fields = {"text_view": "full"}
     analyses = a["analyses"]
     if pending_only:
         targets = list(rv.criteria["selection"]["payload"]["targets"])
-        dec = rv.valid_decisions("selection")
+        dec = existing_selection if existing_selection is not None else rv.valid_decisions("selection")
         missing_a = [x for x in analyses if not all((pmid, x["analysis_id"], t) in dec for t in targets)]
         if missing_a:
             analyses = missing_a
     fields = ("analysis_id", "table_id", "table_label", "table_caption", "table_footer", "table_note",
               "name", "description", "n_points")
     return {"pmid": pmid, "title": r.get("title"), "abstract": r.get("abstract"),
-            "text_file": str(text_file),
+            "text_file": str(text_file), **view_fields,
             "analyses": [{k: x.get(k) for k in fields if k in x or k in ("analysis_id", "table_id", "table_label",
                                                                          "table_caption", "name", "description", "n_points")}
                          for x in analyses]}
@@ -592,12 +617,28 @@ def batch_files(work: Path) -> List[Path]:
     return sorted(p for p in work.glob("batch_*.json") if re.fullmatch(r"batch_\d+\.json", p.name))
 
 
+def _is_cbma_agents_dir(agents: Path, direct_parent: bool) -> bool:
+    if not agents.is_dir():
+        return False
+    if direct_parent:
+        return True
+    # Above the immediate parent, require autonima-skills files so unrelated ~/.claude/agents
+    # or repo .claude/agents folders are never mistaken for an autonima-skills workspace.
+    return any(agents.glob("cbma-*.md")) or any(agents.glob("judge_*.json"))
+
+
 def find_workspace(review_root: Path) -> Path:
-    """Locate the workspace root holding .autonima-skills.lock or .claude/agents, walking up from
-    the review folder (supporting nested layouts like workspace/reviews/my_review)."""
+    """Locate the workspace root holding .autonima-skills.lock or autonima-skills .claude/agents,
+    walking up from the review folder (supporting nested layouts like workspace/reviews/my_review)
+    without falling into the user's $HOME ~/.claude/agents."""
     resolved = review_root.resolve()
-    for parent in list(resolved.parents)[:4]:
-        if (parent / ".autonima-skills.lock").exists() or (parent / ".claude" / "agents").is_dir():
+    home = Path.home().resolve()
+    for idx, parent in enumerate(list(resolved.parents)[:4]):
+        if (parent / ".autonima-skills.lock").exists():
+            return parent
+        if parent == home:
+            continue
+        if _is_cbma_agents_dir(parent / ".claude" / "agents", direct_parent=(idx == 0)):
             return parent
     return resolved.parent
 
@@ -720,6 +761,7 @@ def cmd_batches(rv: Review, stage: str, size: int, limit: Optional[int], discard
     if limit:
         pending = pending[:limit]
     crit = rv.criteria[stage]
+    existing_selection = rv.valid_decisions("selection") if stage == "selection" else None
     paths = []
     for i in range(0, len(pending), size):
         chunk = pending[i:i + size]
@@ -734,7 +776,8 @@ def cmd_batches(rv: Review, stage: str, size: int, limit: Optional[int], discard
             "criteria": crit["criteria"],
             "instructions": crit["payload"].get("instructions"),
             "output": str(_output_path(path, stage)),
-            "items": [ITEM_BUILDERS[stage](rv, p) for p in chunk],
+            "items": ([_selection_item(rv, p, existing_selection=existing_selection) for p in chunk]
+                      if stage == "selection" else [ITEM_BUILDERS[stage](rv, p) for p in chunk]),
             # The ledger fills these in at ingest; the subagent never copies them.
             "_criteria_hash": crit["hash"],
             "_input_hashes": {p: rv.input_hash(stage, p) for p in chunk},
@@ -866,8 +909,8 @@ def validate_screening(rec: dict, stage: str, ids: List[str], text: Optional[str
         if not isinstance(ev, list):
             errs.append(f"{where}: evidence must be a list of {{criterion, quote}}")
         else:
-            if decision in ("include", "exclude") and not ev:
-                errs.append(f"{where}: evidence quote(s) required for full-text {decision}")
+            if decision == "include" and not ev:
+                errs.append(f"{where}: evidence quote(s) required for full-text include")
             haystack, text_pairs = norm_text(text), _word_pairs(text)
             match = [evidence_match(e.get("quote", ""), haystack, text_pairs) if isinstance(e, dict) else "none"
                      for e in ev]
@@ -882,8 +925,8 @@ def validate_screening(rec: dict, stage: str, ids: List[str], text: Optional[str
 
 _NUM = re.compile(r"[-+]?\d+(?:\.\d+)?")
 # A sign typeset apart from its digits ("− 34", common in publisher HTML) belongs to
-# them when it starts the cell, follows a separator/equals, or follows >=2 spaces; "23 - 36" stays a range.
-_DETACHED_SIGN = re.compile(r"(^|[,;(\[/=]\s*|\s{2,})([-+])\s+(?=\d)")
+# them when it starts the cell or follows a separator/equals; "23 - 36" and "23  - 36" stay ranges.
+_DETACHED_SIGN = re.compile(r"(^|[,;(\[/=]\s*)([-+])\s+(?=\d)")
 
 
 def _cell_numbers(cell: str) -> List[float]:
@@ -1206,15 +1249,18 @@ def cmd_ingest(rv: Review, stage: str, agent: str) -> dict:
                     report["errors"].append(f"{batch['batch_id']}: pmid {pmid}: analyses changed after the batch was made")
                     continue
                 doc_dir = rv.doc_dir(pmid)
-                text = evidence_text(doc_dir) if (doc_dir / "text.md").exists() else None
+                text = evidence_text(doc_dir, item.get("text_file")) if (doc_dir / "text.md").exists() else None
                 errs, recs = validate_selection(by_pmid.get(pmid, []), item, batch["targets"], global_ids,
                                                 batch.get("instructions"), text=text, allow_partial=True)
                 if recs:
                     # Accept valid (analysis x target) decisions so retries only re-judge missing/rejected pairs.
                     # cmd_export still refuses any study or analysis missing decisions.
+                    view_meta = {"text_view": item.get("text_view", "full")}
+                    if item.get("selection_text_version"):
+                        view_meta["selection_text_version"] = item["selection_text_version"]
                     rows = [dict(base, pmid=pmid, input_hash=batch["_input_hashes"][pmid], analysis_id=r["analysis_id"],
                                  target=r["target"], include=r["include"], criteria=r["criteria"],
-                                 reason=r["reason"].strip(), **_instr_flag(r),
+                                 reason=r["reason"].strip(), **_instr_flag(r), **view_meta,
                                  **({"output_format": "compact"} if batch.get("selection_format") == "compact" else {}))
                             for r in recs]
                     append_jsonl(rv.decisions_path(stage), rows)

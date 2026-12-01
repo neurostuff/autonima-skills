@@ -48,7 +48,7 @@ this file's directory). `REVIEW` means the review folder, the one with
    simulate a terminal for it, and never edit or delete `REVIEW/protocol/`.
 6. **Record who judged.** The stage runner records every decision with its harness,
    model, effort and transport, for example
-   `claude-code/claude-sonnet-5-5/effort-low/single-response-v2`. In the fallback,
+   `claude-code/claude-sonnet-5-5/effort-low/single-response-v3`. In the fallback,
    pass the same to `ingest --agent`, with your real identifiers.
 7. **Keep state on disk, not in your context.** After any interruption or context
    compaction, run `LEDGER status REVIEW` and continue from what it reports.

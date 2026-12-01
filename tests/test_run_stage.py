@@ -88,7 +88,7 @@ screening:
                            "--cli", f"{sys.executable} {fake}"])
     summary = json.loads(capsys.readouterr().out)
     assert code == 0 and summary["done"] and summary["pending"] == 0
-    assert summary["accepted"] == 3 and summary["agent"] == "claude-code/m1/effort-low/single-response-v2"
+    assert summary["accepted"] == 3 and summary["agent"] == "claude-code/m1/effort-low/single-response-v3"
     assert summary["usage"]["judges"] == 2 and summary["usage"]["cache_read_input_tokens"] == 2000
     assert summary["usage"]["attempts_with_unknown_usage"] == 0
     calls = [json.loads(line) for line in open(f"{fake}.calls")]
@@ -102,9 +102,9 @@ screening:
         assert "## Scientific skill: screen-studies" in system      # the stage skill is in the system prompt
         # The prompt is the fixed envelope plus inline items: no added guidance.
         assert c["prompt"].startswith("Judge these supplied items using the registered configuration")
-        assert "CBMA_SINGLE_RESPONSE_V2 batch=" in c["prompt"] and "lenient" not in c["prompt"]
+        assert "CBMA_SINGLE_RESPONSE_V3 batch=" in c["prompt"] and "lenient" not in c["prompt"]
     decisions = [json.loads(line) for line in open(rv / "decisions" / "abstract.jsonl")]
-    assert {d["agent"] for d in decisions} == {"claude-code/m1/effort-low/single-response-v2"}
+    assert {d["agent"] for d in decisions} == {"claude-code/m1/effort-low/single-response-v3"}
     assert not list((rv / "work" / "abstract").glob("batch_*.judge.json"))      # logs archived with batches
     assert len(list((rv / "work" / "abstract" / "done").glob("*.judge.json"))) == 2
 
@@ -355,7 +355,7 @@ def test_the_codex_harness_judges_with_one_tool_free_exec_turn(tmp_path, capsys,
                            "--harness", "codex", "--cli", f"{sys.executable} {fake}"])
     summary = json.loads(capsys.readouterr().out)
     assert code == 0 and summary["done"] and summary["accepted"] == 3 and not summary["judge_failures"]
-    assert summary["agent"] == "codex-cli/gpt-x/effort-low/single-response-v2"
+    assert summary["agent"] == "codex-cli/gpt-x/effort-low/single-response-v3"
     assert summary["usage"]["attempts"] == 2 and summary["usage"]["output_tokens"] == 40
     assert summary["usage"]["attempts_with_unknown_usage"] == 0
     for call in (json.loads(line) for line in open(f"{fake}.calls")):
@@ -367,7 +367,7 @@ def test_the_codex_harness_judges_with_one_tool_free_exec_turn(tmp_path, capsys,
         assert len(dev_args) == 1 and "## Scientific skill: screen-studies" in dev_args[0]
         assert "## Scientific skill: screen-studies" not in call["prompt"]
     decisions = [json.loads(line) for line in open(rv / "decisions" / "abstract.jsonl")]
-    assert {d["agent"] for d in decisions} == {"codex-cli/gpt-x/effort-low/single-response-v2"}
+    assert {d["agent"] for d in decisions} == {"codex-cli/gpt-x/effort-low/single-response-v3"}
     assert (rv / "work" / "abstract" / "codex_runner" / "state.json").exists()
 
 

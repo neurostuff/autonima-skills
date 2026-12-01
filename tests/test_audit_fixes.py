@@ -189,27 +189,44 @@ def test_trim_handles_fmri_results_intro_patients_and_selection_text(tmp_path):
 # 4. Ledger governance, verification, partial selection & grounding
 # --------------------------------------------------------------------------- #
 
-def test_find_workspace_walks_up_nested_review_dir(tmp_path):
+def test_find_workspace_walks_up_nested_review_dir_and_skips_home(tmp_path, monkeypatch):
     ws = tmp_path / "ws"
     (ws / ".claude" / "agents").mkdir(parents=True)
+    (ws / ".claude" / "agents" / "cbma-selector.md").write_text("---\neffort: medium\n---\n")
     rv = ws / "reviews" / "my_review"
     rv.mkdir(parents=True)
     assert ledger.find_workspace(rv) == ws
 
+    # Never land on $HOME/.claude/agents when no .autonima-skills.lock exists there
+    fake_home = tmp_path / "home"
+    (fake_home / ".claude" / "agents").mkdir(parents=True)
+    (fake_home / ".claude" / "agents" / "cbma-selector.md").write_text("---\neffort: medium\n---\n")
+    rv_home = fake_home / "reviews" / "r1"
+    rv_home.mkdir(parents=True)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: fake_home))
+    assert ledger.find_workspace(rv_home) == rv_home.parent
+
 
 def test_verify_point_handles_detached_sign_without_breaking_ranges():
     grid = [
-        ["Region", "x", "y", "z", "Age"],
-        ["Insula", "- 42", "= -18", "30", "23 - 36"],
+        ["Region", "x", "y", "z", "Age", "WideRange"],
+        ["Insula", "- 42", "= -18", "30", "23 - 36", "23  - 36"],
     ]
     assert ledger.verify_point([-42, -18, 30], grid) == "row"
     assert ledger.verify_point([23, -36, 30], grid) == "unverified"
 
 
-def test_fulltext_screening_requires_non_empty_evidence_for_include_and_exclude():
+def test_fulltext_screening_requires_evidence_for_include_but_allows_absence_exclude():
     base = {"pmid": "111", "criteria": {"I1": "met", "E1": "not_met"}, "reason": "ok"}
     errs, _ = ledger.validate_screening(dict(base, decision="include", evidence=[]), "fulltext", ["I1", "E1"], text="some text")
     assert any("evidence quote(s) required" in e for e in errs)
+    # Absence-based exclusion (e.g. paper reports no coordinates) may have empty evidence
+    errs_exc, _ = ledger.validate_screening(
+        {"pmid": "111", "decision": "exclude", "criteria": {"I1": "not_met", "E1": "unclear"},
+         "reason": "No coordinates reported anywhere in the paper (I1 not met).", "evidence": []},
+        "fulltext", ["I1", "E1"], text="some text"
+    )
+    assert errs_exc == []
     errs_inc, _ = ledger.validate_screening(
         {"pmid": "111", "decision": "incomplete", "criteria": {"I1": "unclear", "E1": "unclear"}, "reason": "abstract only", "evidence": []},
         "fulltext", ["I1", "E1"], text="some text"
@@ -263,6 +280,7 @@ selection:
         ],
     }))
     rv = ledger.Review(rv_dir)
+    focused_hash = rv.input_hash("selection", "111")
     batches = ledger.cmd_batches(rv, "selection", 1, None, False)
     assert len(batches) == 1
     batch_path = Path(batches[0])
@@ -273,10 +291,11 @@ selection:
         "criteria": {"GI1": "met", "I1": "met"}, "reason": "Whole-brain A > B",
         "evidence": "Whole-brain A > B contrast",
     }) + "\n")
-    ing = ledger.cmd_ingest(rv, "selection", "claude-code/claude-sonnet-5-5/effort-medium/single-response-v2")
+    ing = ledger.cmd_ingest(rv, "selection", "claude-code/claude-sonnet-5-5/effort-medium/single-response-v3")
     assert ing["accepted"] == 0 and ing["rejected"] == 1
     saved = [json.loads(line) for line in (rv_dir / "decisions" / "selection.jsonl").read_text().splitlines()]
     assert len(saved) == 1 and saved[0]["analysis_id"] == "111-a1" and saved[0]["evidence_match"] == "exact"
+    assert saved[0]["text_view"] in ("focused", "full") and saved[0]["selection_text_version"] == trim.SELECTION_TEXT_VERSION
 
     # Re-batching now sends ONLY missing analysis a2!
     rv2 = ledger.Review(rv_dir)
@@ -284,6 +303,10 @@ selection:
     batches2 = ledger.cmd_batches(rv2, "selection", 1, None, True)
     batch2 = json.loads(Path(batches2[0]).read_text())
     assert [a["analysis_id"] for a in batch2["items"][0]["analyses"]] == ["111-a2"]
+
+    # Switching selection.text to full changes input_hash so old focused decisions never silently mix
+    (rv_dir / "review.yaml").write_text((rv_dir / "review.yaml").read_text().replace("selection:\n", "selection:\n  text: full\n"))
+    assert ledger.Review(rv_dir).input_hash("selection", "111") != focused_hash
 
 
 def test_run_stage_enforces_registered_judges_and_distinct_exit_codes(tmp_path, capsys, monkeypatch):
@@ -462,3 +485,104 @@ def test_install_sh_writes_both_edit_and_write_deny_rules(tmp_path):
     assert any(r.startswith("Edit(") for r in deny)
     assert any(r.startswith("Write(") for r in deny)
     assert "Write(.claude/skills/**)" in deny and "Write(.agents/skills/**)" in deny
+
+
+def test_repeated_context_needed_does_not_loop_or_refund_infinitely(tmp_path):
+    ext_dir = tmp_path / "work" / "extraction"
+    ext_dir.mkdir(parents=True)
+    doc = tmp_path / "docs" / "111"
+    (doc / "tables").mkdir(parents=True)
+    (doc / "text.md").write_text("# Paper\n\n## Methods\nMNI space.\n")
+    (doc / "tables" / "t1.json").write_text(json.dumps({
+        "table_id": "t1", "label": "Table 1", "caption": "Peaks", "footer": "", "duplicate_of": None,
+        "coordinate_candidate": True, "has_data": True, "grid": [["x", "y", "z"], ["1", "2", "3"]],
+        "tsv": "x\ty\tz\n1\t2\t3",
+    }))
+    ctx_file = doc / "context.md"
+    ctx_file.write_text("MNI space.\n")
+    batch_path = ext_dir / "batch_0001.json"
+    batch_path.write_text(json.dumps({
+        "stage": "extraction", "skill": "extract-coordinates", "objective": "test",
+        "criteria": {}, "input_view": "tables_space_context",
+        "output": str(ext_dir / "batch_0001.out"),
+        "_criteria_hash": "ch", "_input_hashes": {"111": "ih"},
+        "items": [{"pmid": "111", "title": "P", "coordinate_space_context_file": str(ctx_file),
+                   "tables": [{"table_id": "t1", "file": str(doc / "tables" / "t1.json"), "label": "Table 1",
+                               "caption": "Peaks", "coordinate_candidate": True, "duplicate_of": None}],
+                   "must_report": ["t1"]}],
+    }))
+    prep1 = transport.prepare(batch_path, SKILLS)
+    req_reply = {"items": [], "unresolved": [{"pmid": "111", "reason": "need Methods", "context_needed": True}]}
+    rec1 = transport.save(prep1, req_reply)
+    assert rec1["context_requests"] == ["111"]  # First request schedules expansion -> refund allowed once
+    # Second request (after expansion already requested/used) must NOT report context_requests
+    prep2 = transport.prepare(batch_path, SKILLS)
+    assert [e["pmid"] for e in prep2["expanded_context"]] == ["111"]
+    rec2 = transport.save(prep2, req_reply)
+    assert rec2["context_requests"] == []       # No infinite attempt refund!
+
+
+def test_pmc_prefetch_uses_repeated_ids_and_never_falsely_marks_grouped_pmids_missing(tmp_path):
+    calls = []
+
+    def fake_http(url, params):
+        calls.append((url, params))
+        ids = params["id"]
+        if isinstance(ids, list):
+            # Simulate a grouped response for 222+333 (should NOT be cached as None) and a single linkset for 111
+            return json.dumps({"linksets": [
+                {"ids": ["111"], "linksetdbs": [{"links": ["999001"]}]},
+                {"ids": ["222", "333"], "linksetdbs": [{"links": ["999002"]}]},
+            ]}).encode()
+        if ids == "222":
+            return json.dumps({"linksets": [{"ids": ["222"], "linksetdbs": [{"links": ["999002"]}]}]}).encode()
+        return json.dumps({"linksets": [{"ids": [ids], "linksetdbs": []}]}).encode()
+
+    src = gather_ft.PMCSource(tmp_path, {"111": {}, "222": {}, "333": {}}, http=fake_http)
+    src.prefetch_pmcids(["111", "222", "333"])
+    assert calls[0][1]["id"] == ["111", "222", "333"]
+    assert src.pmcid_for("111") == "PMC999001"
+    # 222 was in a grouped linkset so it was NOT poisoned to None; per-PMID fallback finds it!
+    assert src.pmcid_for("222") == "PMC999002"
+    assert src.pmcid_for("333") is None
+
+
+def test_stripped_skills_keep_precedence_and_global_criteria_rules(tmp_path):
+    # Screen-studies keeps instructions precedence
+    ab_dir = tmp_path / "abstract"
+    ab_dir.mkdir()
+    ab_batch = ab_dir / "batch_0001.json"
+    ab_batch.write_text(json.dumps({
+        "stage": "abstract", "skill": "screen-studies", "objective": "test",
+        "criteria": {"I1": "Human"}, "output": str(ab_dir / "batch_0001.out.jsonl"),
+        "items": [{"pmid": "111", "title": "T", "abstract": "A"}],
+    }))
+    prep_ab = transport.prepare(ab_batch, SKILLS)
+    ab_sys = " ".join(prep_ab["system"].split())
+    assert "take precedence over the general guidance" in ab_sys
+    assert "Write the file once" not in ab_sys
+
+    # Select-analyses keeps global criteria gate + instructions precedence
+    sel_dir = tmp_path / "selection"
+    sel_dir.mkdir()
+    sel_batch = sel_dir / "batch_0001.json"
+    sel_batch.write_text(json.dumps({
+        "stage": "selection", "skill": "select-analyses", "objective": "test",
+        "criteria": {"GI1": "Whole-brain"}, "targets": {"t1": {"criteria": {"I1": "A > B"}}},
+        "selection_format": "compact", "output": str(sel_dir / "batch_0001.out.jsonl"),
+        "items": [{"pmid": "111", "title": "T", "abstract": "A", "analyses": [{"analysis_id": "111-a1", "name": "A > B"}]}],
+    }))
+    prep_sel = transport.prepare(sel_batch, SKILLS)
+    sel_sys = " ".join(prep_sel["system"].split())
+    assert "apply to every target" in sel_sys
+    assert "takes precedence over the general guidance" in sel_sys
+    assert "Reply with only the number" not in sel_sys
+
+
+def test_toml_string_handles_emojis_and_control_chars():
+    import tomllib
+    sample = 'Criteria: "Brain 🧠 ≥ 18" \\ line2\n\tDEL:\x7f'
+    encoded = transport._toml_string(sample)
+    parsed = tomllib.loads(f"developer_instructions = {encoded}")
+    assert parsed["developer_instructions"] == sample
+

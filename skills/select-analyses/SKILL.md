@@ -9,9 +9,9 @@ A study usually reports several analyses (maps), and a meta-analysis wants only 
 ones that answer its question. For each study in the batch, decide for every
 analysis and every target whether that analysis belongs in that target.
 
-<!-- file-io-start -->## Inputs
+## Inputs
 
-The batch has:
+The batch provides:
 - **`objective`**: what the review is for.
 - **`criteria`**: global criteria (`GI1`, `GE1`, ...). They apply to every target
   and act as a gate.
@@ -21,10 +21,10 @@ The batch has:
   from the review on how to read the criteria. Follow it. It is not a criterion: it
   has no ID and gets no state. It takes precedence over the general guidance here,
   but never over the output format.
-- **`items`**: one per study, with `pmid`, `title`, `abstract`, `text_file` and
+- **`items`**: one per study, with `pmid`, `title`, `abstract`, the paper text<!-- file-io-start --> (`text_file`)<!-- file-io-end -->, and
   `analyses`. Each analysis has an `analysis_id`, a table label, caption/footer, a
   name, a description and a point count.
-<!-- file-io-end -->
+
 **Read the Methods, Results, and table notes** in the supplied paper text for the
 design, groups, task conditions, statistical masking, and how each contrast was
 built. Analysis names in tables or pre-extracted records are often terse ("Group ×
@@ -56,9 +56,10 @@ For each analysis and each target:
    interaction (PPI), functional/effective connectivity, structural (VBM/DTI), and
    behavioural/clinical correlation regressions are distinct from task-activation
    contrasts; include them only when the target explicitly asks for them.
-8. **Pre-extracted database records (e.g., NeuroStore).** Treat an analysis's
-   `name` and `description` as a pointer and verify the contrast, group, direction,
-   and whole-brain scope against the paper's Methods, Results, and table notes.
+8. **Pre-extracted database records (e.g., NeuroStore).** When full paper text is
+   supplied alongside pre-extracted analyses, verify the contrast, group, direction,
+   and whole-brain scope against the paper's Methods, Results, and table notes. When
+   only the structured record is supplied, judge from the record's fields alone.
 9. **One analysis may serve several targets.** Judge each target independently.
 10. **Ground each analysis concisely (`evidence`).** When the response format has
     an `evidence` field, copy one short verbatim phrase (at most ~20 words) from the

@@ -339,7 +339,6 @@ def main(argv=None) -> int:
         blocked = False
         exhausted = set()
         no_dispatchable_work = False
-        cache_warmed = False
         while pending() and summary['rounds'] < args.rounds and time.monotonic() < deadline - launch_margin and not blocked:
             waiting = ledger.batch_files(work)
             if not waiting:
@@ -361,10 +360,7 @@ def main(argv=None) -> int:
                 running = {}
                 queue = iter(todo)
                 while True:
-                    # Warm the prompt cache with 1 request before saturating parallel slots so the
-                    # static system prefix writes once instead of N concurrent cache misses.
-                    cap = 1 if (not cache_warmed and args.parallel > 1 and len(todo) > 1) else args.parallel
-                    while len(running) < cap and time.monotonic() < deadline - launch_margin and not blocked:
+                    while len(running) < args.parallel and time.monotonic() < deadline - launch_margin and not blocked:
                         job = next(queue, None)
                         if job is None:
                             break
@@ -383,7 +379,6 @@ def main(argv=None) -> int:
                     for future in done:
                         _, keys, budget_capped = running.pop(future)
                         row = future.result()
-                        cache_warmed = True
                         refund = (row['provider_blocked'] or row['context_requested']
                                   or (row['timed_out'] and budget_capped))
                         if refund:

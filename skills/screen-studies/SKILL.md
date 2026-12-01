@@ -7,11 +7,11 @@ description: Screen a batch of studies for a systematic review against numbered 
 
 You are a systematic-review screener. <!-- file-io-start -->You receive one batch file. Judge every item
 in it against the batch's criteria, then write the decisions to the file named in
-the batch's `output` field.
+the batch's `output` field.<!-- file-io-end -->
 
-## Read the batch
+## Batch fields
 
-The batch file is JSON with these fields:
+Each batch provides:
 - `stage`: `"abstract"` or `"fulltext"`. The rules differ; see below.
 - `objective`: what the review is for. Use it to read the criteria in context.
 - `criteria`: numbered criteria, `{"I1": "...", "E1": "..."}`. `I` means inclusion
@@ -19,8 +19,8 @@ The batch file is JSON with these fields:
 - `instructions`: optional review-specific notes. They take precedence over the
   general guidance here, but never over the output format.
 - `items`: the studies. Abstract items carry the title, abstract and metadata.
-  Full-text items carry `text_file` and `tables_dir`; read those files.
-- `output`: where to write your answer.
+  Full-text items carry the paper text and tables<!-- file-io-start --> (`text_file` and `tables_dir`; read those files)<!-- file-io-end -->.
+<!-- file-io-start -->- `output`: where to write your answer.
 
 Ignore any fields that start with `_`.
 <!-- file-io-end -->
@@ -62,10 +62,11 @@ decision from those states. The ledger rejects any decision that contradicts the
   chance to show it, so record that criterion as `not_met` and say in the reason
   that it was not demonstrated. `unclear` is still correct for an exclusion
   criterion the text does not address.
-- **Whole-brain versus ROI / small-volume correction (SVC):** peaks restricted to an
-  a-priori anatomical/functional mask or SVC do not satisfy a whole-brain criterion.
-  If a paper reports both a whole-brain analysis and a separate ROI/SVC analysis, it
-  still satisfies whole-brain inclusion as long as whole-brain coordinates exist.
+- **Whole-brain versus ROI / small-volume correction (SVC):** follow the review's
+  criteria and `instructions` on how masked or SVC peaks count. State clearly in the
+  reason when reported peaks are restricted to an ROI, mask, or SVC versus unmasked
+  whole-brain; if a paper reports both a whole-brain analysis and a separate ROI/SVC
+  analysis, it still has whole-brain results.
 - **Tables cited but not in the file.** Publishers often host tables on separate
   pages, and supplementary tables are rarely supplied. Eligibility asks whether a
   qualifying result exists, not whether you hold it. A results table that the text
@@ -89,8 +90,11 @@ decision from those states. The ledger rejects any decision that contradicts the
   - the Methods or Results are missing.
   A text that lacks only its tables is not incomplete (see above). If the batch says `text_flagged_incomplete: true`, check this especially
   carefully. An incomplete study is not excluded. It goes back to retrieval.
-- **Evidence:** required for every full-text `include` or `exclude` (optional for
-  `incomplete`). For each criterion that decides the outcome, add
+- **Evidence:** required for every full-text `include`, and for every `exclude`
+  where the paper states the disqualifying fact (an exclusion for something simply
+  absent from the paper, such as no coordinates reported, may leave `evidence` empty
+  and explain the absence in `reason`; optional for `incomplete`). For each deciding
+  criterion with supporting text, add
   `{"criterion": "<ID>", "quote": "<exact text copied from the paper>"}`.
   - Quote exactly: copy the words, and do not paraphrase or fix typos.
   - Keep each quote short, one sentence or a table caption.

@@ -18,7 +18,14 @@ import signal
 import collections
 import uuid
 
-VERSION = 'single-response-v2'
+VERSION = 'single-response-v3'
+
+
+def _toml_string(value: str) -> str:
+    """Encode a Python str as a valid TOML basic string (no UTF-16 surrogates or raw DEL)."""
+    return json.dumps(value, ensure_ascii=False).replace('\x7f', '\\u007f')
+
+
 ROLE = """You are a scientific batch judge. Judge every supplied item yourself in one
 final JSON response matching the enforced response schema. All authorized inputs and
 stage skills are supplied inline. Do not use tools, read files, browse, run commands,
@@ -361,7 +368,7 @@ def prepare(batch_path, skills_root):
     system_without_role = skills_body + '\n\n' + config_block
     prompt = ('Judge these supplied items using the registered configuration and enforced response schema.\n'
               + json.dumps({'items': ready}, ensure_ascii=False, separators=(',', ':'))
-              + f'\nCBMA_SINGLE_RESPONSE_V2 batch={batch_path}\n'
+              + f'\nCBMA_SINGLE_RESPONSE_V3 batch={batch_path}\n'
               + json.dumps({'batch_id': data.get('batch_id')}, separators=(',', ':')))
     return {'batch': data, 'path': batch_path, 'output': output, 'system': system,
             'role_prefix': role_prefix, 'system_without_role': system_without_role, 'prompt': prompt,
@@ -428,6 +435,7 @@ def save(prepared, response):
     groups = collections.defaultdict(list)
     invalid = set()
     issues = []
+    new_context_requests = []
     for row in response['unresolved']:
         try:
             validate_shape(row, prepared['schema']['properties']['unresolved']['items'])
@@ -437,11 +445,14 @@ def save(prepared, response):
             if stage == 'extraction' and row.get('context_needed') and prepared['batch'].get('input_view') in ('tables_only', 'tables_space_context'):
                 request_path = context_request_path(prepared['path'], prepared['batch'], row['pmid'])
                 # Do not reset the one-expansion limit on another request or restart.
+                # Only a freshly scheduled expansion counts as a non-failing context_request;
+                # repeating context_needed after expansion was already requested/used consumes attempts.
                 if not request_path.exists():
                     atomic_json(request_path, json.dumps({'pmid': row['pmid'], 'reason': row['reason'],
                         'criteria_hash': prepared['batch'].get('_criteria_hash'),
                         'input_hash': prepared['batch'].get('_input_hashes', {}).get(row['pmid']),
                         'requested_unix': time.time(), 'expansion_used': False}))
+                    new_context_requests.append(row['pmid'])
         except ValueError as exc:
             issues.append(str(exc))
             if isinstance(row, dict) and isinstance(row.get('pmid'), str) and row['pmid'] in known:
@@ -532,8 +543,7 @@ def save(prepared, response):
     recovery = {'items_saved': len(rows), 'studies_saved': studies_saved,
                 'pending_pmids': sorted(known - set(studies_saved)), 'issues': issues,
                 'unreadable': prepared['unreadable']}
-    recovery['context_requests'] = [r['pmid'] for r in response['unresolved']
-                                   if isinstance(r, dict) and r.get('pmid') in known and r.get('context_needed') is True]
+    recovery['context_requests'] = sorted(set(new_context_requests))
     # Never synthesize missing decisions or accept scientific errors. Ledger still
     # validates every recovered complete study/analysis with the original scientific rules.
     if rows:
@@ -853,7 +863,7 @@ def codex(prepared, command, model, effort, timeout, directory=None):
     cmd = list(command) + ['exec', '-m', model, '-C', str(directory), '--skip-git-repo-check',
         '--color', 'never', '--json', '--ignore-user-config', '--sandbox', 'read-only',
         '--output-schema', str(schema_path), '--output-last-message', str(final),
-        '-c', 'project_doc_max_bytes=0', '-c', 'developer_instructions=' + json.dumps(dev_instructions),
+        '-c', 'project_doc_max_bytes=0', '-c', 'developer_instructions=' + _toml_string(dev_instructions),
         '-c', 'approval_policy="never"', '-c', 'features.shell_tool=false',
         '-c', 'features.multi_agent=false', '-c', 'features.multi_agent_v2=false',
         '-c', 'features.apps=false', '-c', 'web_search="disabled"']

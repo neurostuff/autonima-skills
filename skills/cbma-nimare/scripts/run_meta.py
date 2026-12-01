@@ -154,18 +154,6 @@ def merge_summary(meta_root: Path, updated: dict, partial: bool) -> dict:
     return merged
 
 
-def _require_protocol_if_review(review_dir: Path) -> None:
-    """Fail if review.yaml is present but the protocol is unregistered or drifted."""
-    spec_path = review_dir / "review.yaml"
-    if not spec_path.exists():
-        return
-    ledger_dir = Path(__file__).resolve().parents[2] / "cbma-review" / "scripts"
-    if str(ledger_dir) not in sys.path:
-        sys.path.insert(0, str(ledger_dir))
-    import ledger  # type: ignore
-    ledger.require_protocol(ledger.Review(review_dir))
-
-
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("review_dir", type=Path)
@@ -190,12 +178,6 @@ def main(argv=None) -> int:
         import numpy as np
     except ImportError:
         print("NiMARE is required for this stage: pip install nimare", file=sys.stderr)
-        return 1
-
-    try:
-        _require_protocol_if_review(args.review_dir)
-    except Exception as exc:
-        print(str(exc), file=sys.stderr)
         return 1
 
     spec_meta = {}
