@@ -1,0 +1,354 @@
+<title>__TITLE__</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
+<style>
+/* Layout: one reading column; the maps section widens to a viewer beside its cluster table. */
+:root {
+  --bg: #f6f7f9; --surface: #ffffff; --ink: #1b1f27; --ink-2: #4c5463; --ink-3: #7b8394;
+  --line: #dde1e8; --accent: #c2470e; --accent-soft: #fbe9df; --good: #1f7a4d; --warn: #9a6400;
+  --viewer: #000000;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-data: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #12141a; --surface: #1a1d25; --ink: #e8eaf0; --ink-2: #aeb4c2; --ink-3: #7e8596;
+    --line: #2c303b; --accent: #ff8a4c; --accent-soft: #3a2418; --good: #5cc98f; --warn: #e0b45a;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #12141a; --surface: #1a1d25; --ink: #e8eaf0; --ink-2: #aeb4c2; --ink-3: #7e8596;
+  --line: #2c303b; --accent: #ff8a4c; --accent-soft: #3a2418; --good: #5cc98f; --warn: #e0b45a;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  background: var(--bg); color: var(--ink); font: 15px/1.55 var(--font-body);
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 28px 56px; margin: 0;
+}
+main { max-width: 1120px; margin: 0 auto; display: flex; flex-direction: column; gap: 36px; }
+h1, h2, h3 { font-family: var(--font-display); font-weight: 600; text-wrap: balance; margin: 0; }
+h1 { font-size: 28px; line-height: 1.2; }
+h2 { font-size: 20px; }
+h3 { font-size: 15px; }
+p { margin: 0; }
+.prose { max-width: 68ch; }
+.muted { color: var(--ink-2); }
+.small { font-size: 13px; }
+.tiny { font-size: 12px; color: var(--ink-3); }
+.eyebrow { font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); }
+.data, .num { font-family: var(--font-data); font-variant-numeric: tabular-nums; }
+header { display: flex; flex-direction: column; gap: 10px; }
+.meta { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; color: var(--ink-2); }
+section { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+
+/* the flow of studies, stage by stage */
+.flow { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.step { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px;
+  display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.step .n { font-family: var(--font-display); font-size: 26px; font-weight: 600; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.step .what { font-size: 13px; color: var(--ink-2); }
+.step .lost { font-size: 12px; color: var(--ink-3); }
+.step.final { border-color: var(--accent); }
+@media (max-width: 520px) { .step.final { grid-column: 1 / -1; } }
+.step.final .n { color: var(--accent); }
+
+/* maps */
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+.tabs button { font: 500 13px var(--font-body); color: var(--ink); background: var(--surface); border: 1px solid var(--line);
+  border-radius: 999px; padding: 5px 12px; cursor: pointer; }
+.tabs button[aria-selected="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.tabs button:focus-visible, button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.map-grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: start; }
+@media (max-width: 860px) { .map-grid { grid-template-columns: minmax(0, 1fr); } }
+.viewer { background: var(--viewer); border-radius: 8px; overflow: hidden; position: relative; aspect-ratio: 16 / 10; max-width: 100%; }
+.viewer canvas { width: 100%; height: 100%; display: block; }
+.viewer .status { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  color: #c9ced8; font-size: 14px; padding: 16px; text-align: center; }
+.controls { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; font-size: 13px; color: var(--ink-2); }
+.controls label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.controls input[type="range"] { width: 160px; accent-color: var(--accent); }
+.readout { font-family: var(--font-data); font-size: 12px; color: var(--ink-2); min-height: 1.5em; }
+.target-head { display: flex; flex-direction: column; gap: 4px; }
+.facts { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; color: var(--ink-2); }
+.facts b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.side { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th { text-align: left; font-weight: 600; color: var(--ink-2); font-size: 12px; padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+td { padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+tr:last-child td { border-bottom: 0; }
+td.num, th.num { text-align: right; }
+tr.sub td { color: var(--ink-3); }
+tr.go { cursor: pointer; }
+tr.go:hover td, tr.go.on td { background: var(--accent-soft); }
+.empty { padding: 14px; color: var(--ink-2); font-size: 13px; }
+details { border-top: 1px solid var(--line); padding-top: 10px; }
+summary { cursor: pointer; font-weight: 500; }
+details[open] > summary { margin-bottom: 8px; }
+.crit { display: grid; grid-template-columns: 4.5em minmax(0, 1fr); gap: 4px 10px; font-size: 13px; }
+.crit .id { font-family: var(--font-data); color: var(--accent); }
+.studies td:first-child { min-width: 16em; }
+.studies .analyses { color: var(--ink-2); font-size: 12px; }
+.note { font-size: 13px; color: var(--ink-2); border-left: 3px solid var(--line); padding-left: 10px; }
+.warn { color: var(--warn); }
+.boiler { font-size: 13px; color: var(--ink-2); max-width: 80ch; white-space: pre-wrap; }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+</style>
+
+<main id="report">
+  <header>
+    <div class="eyebrow">Coordinate-based meta-analysis</div>
+    <h1 id="name"></h1>
+    <p class="prose muted" id="objective"></p>
+    <div class="meta" id="meta"></div>
+  </header>
+
+  <section aria-labelledby="flow-h">
+    <h2 id="flow-h">Studies, stage by stage</h2>
+    <div class="flow" id="flow"></div>
+    <p class="note" id="flow-note" hidden></p>
+  </section>
+
+  <section aria-labelledby="maps-h">
+    <h2 id="maps-h">Maps</h2>
+    <div class="tabs" id="tabs" role="tablist"></div>
+    <div class="target-head">
+      <p class="muted" id="t-desc"></p>
+      <div class="facts" id="t-facts"></div>
+    </div>
+    <div class="map-grid">
+      <div class="side" style="gap: 10px">
+        <div class="viewer"><canvas id="gl"></canvas><div class="status" id="status">Loading the viewer…</div></div>
+        <div class="controls">
+          <label for="thr">Threshold z <input type="range" id="thr" min="0" max="6" step="0.01" value="1.96"><span class="num" id="thr-v">1.96</span></label>
+          <label for="uncorr"><input type="checkbox" id="uncorr"> Uncorrected z</label>
+          <label for="outline"><input type="checkbox" id="outline" checked> Cluster outlines</label>
+          <label for="neg"><input type="checkbox" id="neg"> Negative values</label>
+          <label for="xhair"><input type="checkbox" id="xhair" checked> Crosshair</label>
+        </div>
+        <div class="readout" id="readout" aria-live="polite"></div>
+      </div>
+      <div class="side">
+        <h3>Significant clusters</h3>
+        <p class="tiny">Clusters whose peak is significant after correction: MNI coordinates of the peak, then its subpeaks. Select a row to go to it.</p>
+        <div class="table-wrap"><table id="clusters"></table></div>
+      </div>
+    </div>
+    <details open>
+      <summary id="studies-h">Studies in this map</summary>
+      <div class="table-wrap"><table class="studies" id="studies"></table></div>
+    </details>
+  </section>
+
+  <section aria-labelledby="method-h">
+    <h2 id="method-h">Method</h2>
+    <div class="prose small muted" id="method"></div>
+    <details><summary>Abstract screening criteria</summary><div class="crit" id="c-abstract"></div></details>
+    <details><summary id="ft-h">Full-text screening criteria</summary><div class="crit" id="c-fulltext"></div></details>
+    <details><summary>Analysis selection criteria</summary><div id="c-selection"></div></details>
+    <details><summary>NiMARE's description of the analysis</summary><p class="boiler" id="boiler"></p></details>
+  </section>
+</main>
+
+<script id="report-data" type="application/json">__REPORT_DATA__</script>
+<script src="https://cdn.jsdelivr.net/npm/@niivue/niivue@0.46.0/dist/niivue.umd.js"></script>
+<script>
+'use strict';
+// Everything from the review (titles, criteria, reasons) is placed as text, never as HTML.
+const D = JSON.parse(document.getElementById('report-data').textContent);
+const $ = (id) => document.getElementById(id);
+const fmt = (n) => (n == null ? '–' : Number(n).toLocaleString('en-US'));
+const plural = (n, one, many) => `${fmt(n)} ${n === 1 ? one : (many || one + 's')}`;
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') e.className = v; else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else e.setAttribute(k, v);
+  }
+  for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false && kid !== '') e.append(kid instanceof Node ? kid : String(kid));
+  return e;
+}
+
+// ---------------------------------------------------------------- header and flow
+$('name').textContent = D.name;
+$('objective').textContent = D.objective || '';
+const judges = [...new Set(Object.values(D.judges).flat())];
+const p = D.protocol || {};
+$('meta').append(
+  el('span', {}, `Protocol v${p.version ?? '–'}` + (p.amendments ? `, ${plural(p.amendments, 'amendment')}` : '')),
+  el('span', {}, D.neurostore_search ? 'Search: NeuroStore' : 'Search: PubMed'),
+  el('span', {}, D.records_mode ? "Judges read NeuroStore's records" : 'Judges read full texts'),
+  judges.length ? el('span', {}, 'Judges: ' + judges.join(', ')) : null,
+  el('span', {}, 'Written ' + D.generated_at));
+
+const st = D.status || {};
+const id = st.identification || {}, ab = st.abstract_screening || {}, rt = st.fulltext_retrieval || {};
+const ft = st.fulltext_screening || {}, ex = st.extraction || {};
+const inMap = new Set(D.targets.flatMap((t) => t.included.map((s) => s.pmid))).size;
+const notRetrieved = (rt.unavailable || 0) + (rt.not_gathered || 0);
+const steps = [
+  { n: id.records, what: 'records found', lost: D.neurostore_search ? 'in NeuroStore' : 'in PubMed' },
+  { n: (ab.include || 0) + (ab.uncertain || 0), what: 'passed abstract screening', lost: `${fmt(ab.exclude)} excluded` },
+  { n: (rt.available || 0) + (rt.incomplete || 0), what: D.records_mode ? 'with a record or a text' : 'full texts retrieved',
+    lost: `${fmt(notRetrieved)} ${D.records_mode ? 'without a record or text' : 'not retrieved'}` },
+  { n: ft.include, what: 'included at full text', lost: `${fmt(ft.exclude)} excluded` + (ft.text_incomplete ? `, ${fmt(ft.text_incomplete)} incomplete` : '') },
+  { n: inMap, what: 'studies in a map', lost: `${fmt(Math.max(0, (ft.include || 0) - inMap))} included, in no map`, final: true },
+];
+for (const s of steps) {
+  $('flow').append(el('div', { class: 'step' + (s.final ? ' final' : '') }, el('span', { class: 'n' }, fmt(s.n)),
+    el('span', { class: 'what' }, s.what), el('span', { class: 'lost' }, s.lost)));
+}
+const notes = [];
+if (D.records_mode) {
+  notes.push(`${plural(D.judged_from_record, 'study was', 'studies were')} judged from NeuroStore's record of the study instead of the article` +
+    (D.judged_from_article ? `, and ${plural(D.judged_from_article, 'study', 'studies')} from the article, having no record.` : '.'));
+  const why = Object.entries(rt.without_neurostore_record || {});
+  if (why.length) notes.push('Without a NeuroStore record: ' + why.map(([k, v]) => `${k.replace(/_/g, ' ')} (${fmt(v)})`).join('; ') + '.');
+}
+if (notRetrieved) notes.push(`Studies without a text or record are reported as unavailable, not excluded.`);
+if (notes.length) { $('flow-note').textContent = notes.join(' '); $('flow-note').hidden = false; }
+
+// ---------------------------------------------------------------- method
+const method = [];
+method.push(D.neurostore_search ? `Candidates were found by a NeuroStore search${D.search.query ? ' of ' : ''}` : 'Candidates were found by a PubMed search of ');
+const q = el('span', { class: 'data' }, D.search.query || '');
+const range = D.search.date_from || D.search.date_to ? `, ${D.search.date_from || 'any date'} to ${D.search.date_to || 'now'}` : ', all years';
+$('method').append(el('p', {}, method[0], q, range + '. Judge sessions screened abstracts, then ' +
+  (D.records_mode ? "NeuroStore's records of the remaining studies" : 'their full texts') +
+  ', against the numbered criteria below, and selected each analysis for each map; every decision is recorded with the judge that made it and the protocol version it was made under.'));
+const t0 = D.targets.find((t) => t.estimator) || {};
+if (t0.estimator) $('method').append(el('p', {}, `Maps: ${t0.estimator.toUpperCase()} with ${String(t0.corrector).toUpperCase()} correction, in NiMARE. ` +
+  (t0.unknown_space && t0.unknown_space.points_with_unknown_space ? `${plural(t0.unknown_space.points_with_unknown_space, 'peak')} with no stated coordinate space ${t0.unknown_space.policy === 'exclude' ? 'were left out' : 'were treated as MNI'}.` : '')));
+const critList = (box, crit) => { for (const [k, v] of Object.entries(crit || {})) box.append(el('span', { class: 'id' }, k), el('span', {}, v)); };
+critList($('c-abstract'), D.criteria.abstract);
+critList($('c-fulltext'), D.criteria.fulltext);
+if (D.records_mode) $('ft-h').textContent = 'Full-text (record) screening criteria';
+const sel = $('c-selection');
+const glob = el('div', { class: 'crit' }); critList(glob, D.selection.global);
+sel.append(el('p', { class: 'tiny' }, 'For every map'), glob);
+for (const [name, crit] of Object.entries(D.selection.targets)) {
+  const box = el('div', { class: 'crit' }); critList(box, crit);
+  sel.append(el('p', { class: 'tiny', style: 'margin-top:10px' }, name), box);
+}
+$('boiler').textContent = (D.boilerplate || 'No map has been fitted yet.').replace(/\\cite[pt]?\{[^}]*\}|\\citealt\{[^}]*\}/g, '').replace(/\s+([.,])/g, '$1');
+
+// ---------------------------------------------------------------- maps
+const ui = { target: 0, nv: null, ready: null, overlay: null };
+function bytes(b64) { const s = atob(b64); const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u.buffer; }
+
+function drawTabs() {
+  const tabs = $('tabs'); tabs.replaceChildren();
+  D.targets.forEach((t, i) => tabs.append(el('button', { role: 'tab', 'aria-selected': String(i === ui.target),
+    onclick: () => { ui.target = i; showTarget(); } }, t.name)));
+}
+function drawTarget(t) {
+  $('t-desc').textContent = t.description || '';
+  const f = $('t-facts'); f.replaceChildren(...[
+    el('span', {}, el('b', {}, fmt(t.analyses)), ' analyses'), el('span', {}, el('b', {}, fmt(t.studies)), ' studies'),
+    t.map && t.map.voxels != null ? el('span', {}, el('b', {}, fmt(t.map.voxels)), ` voxels significant at corrected p < ${t.map.alpha}`) : null,
+    t.map && t.map.max_z != null ? el('span', {}, 'peak ', el('b', {}, 'z = ' + t.map.max_z.toFixed(2))) : null,
+    t.studies != null && t.studies < 17 ? el('span', { class: 'warn' }, 'fewer than 17 studies: read the map with care') : null].filter(Boolean));
+  const ct = $('clusters'); ct.replaceChildren();
+  if (!t.clusters.length) ct.append(el('tr', {}, el('td', { class: 'empty' }, t.corrected ? 'No cluster is significant after correction.' : 'No map fitted for this target.')));
+  else {
+    ct.append(el('tr', {}, el('th', {}, ''), el('th', {}, 'x, y, z'), el('th', { class: 'num' }, 'z'), el('th', { class: 'num' }, 'mm³')));
+    for (const c of t.clusters) {
+      const row = el('tr', { class: 'go' + (c.sub ? ' sub' : ''), tabindex: '0', onclick: () => goTo(c.xyz, row),
+        onkeydown: (e) => { if (e.key === 'Enter') goTo(c.xyz, row); } },
+        el('td', { class: 'data' }, c.id), el('td', { class: 'data' }, c.xyz.map((v) => Math.round(v)).join(', ')),
+        el('td', { class: 'num' }, c.peak.toFixed(2)), el('td', { class: 'num' }, c.mm3 == null ? '' : fmt(c.mm3)));
+      ct.append(row);
+    }
+  }
+  $('studies-h').textContent = `Studies in this map (${fmt(t.included.length)})`;
+  const sb = $('studies'); sb.replaceChildren(el('tr', {}, el('th', {}, 'Study'), el('th', {}, 'Analyses in the map'), el('th', { class: 'num' }, 'PMID')));
+  for (const s of t.included) {
+    sb.append(el('tr', {}, el('td', {}, s.title || s.pmid, el('div', { class: 'tiny' }, [s.authors && s.authors.split(',')[0] + (s.authors.includes(',') ? ' et al.' : ''), s.year, s.journal].filter(Boolean).join(' · '),
+        s.source === 'neurostore' ? ' · judged from its NeuroStore record' : '')),
+      el('td', { class: 'analyses' }, s.analyses.join('; ')),
+      el('td', { class: 'num' }, el('a', { href: `https://pubmed.ncbi.nlm.nih.gov/${encodeURIComponent(s.pmid)}/`, target: '_blank', rel: 'noopener noreferrer' }, s.pmid))));
+  }
+  if (!t.included.length) sb.append(el('tr', {}, el('td', { class: 'empty', colspan: '3' }, 'No analysis was selected for this map.')));
+}
+
+function status(text) { const s = $('status'); s.textContent = text || ''; s.hidden = !text; }
+async function startViewer() {
+  const probe = document.createElement('canvas');
+  if (!window.niivue || !probe.getContext('webgl2')) {
+    status('The map viewer needs WebGL 2, which this browser does not offer here. The clusters and the studies are listed beside and below.');
+    return null;
+  }
+  const nv = new niivue.Niivue({ show3Dcrosshair: true, backColor: [0, 0, 0, 1], isColorbar: true, crosshairColor: [0.3, 0.8, 1, 1] });
+  nv.attachToCanvas($('gl'));
+  nv.opts.multiplanarShowRender = niivue.SHOW_RENDER.ALWAYS;
+  nv.overlayOutlineWidth = 2;
+  nv.setSliceMM(false);
+  nv.onLocationChange = (loc) => {
+    const v = loc && loc.values && loc.values[1];
+    if (!v) return;
+    const [x, y, z] = v.mm || [];
+    $('readout').textContent = `x ${Math.round(x)}, y ${Math.round(y)}, z ${Math.round(z)}   z-value ${Number(v.value).toFixed(2)}`;
+  };
+  await nv.addVolumeFromUrl({ url: 'mni152_2mm.nii.gz', name: 'mni152_2mm.nii.gz', buffer: bytes(D.template), colormap: 'gray', opacity: 1, colorbarVisible: false });
+  nv.setSliceType(nv.sliceTypeMultiplanar);
+  return nv;
+}
+async function showOverlay() {
+  const nv = await ui.ready;
+  const t = D.targets[ui.target];
+  if (!nv) return;
+  if (nv.volumes.length > 1) nv.removeVolume(nv.volumes[1]);
+  const uncorr = $('uncorr').checked;
+  const data = uncorr ? t.uncorrected : t.corrected;
+  if (!data) { status(uncorr ? 'No uncorrected map for this target.' : 'No map fitted for this target.'); nv.updateGLVolume(); return; }
+  status('');
+  const ov = await nv.addVolumeFromUrl({ url: 'z.nii.gz', name: `${t.name}_${uncorr ? 'z' : 'z_fdr'}.nii.gz`, buffer: bytes(data),
+    colormap: 'warm', colormapNegative: '', opacity: 1, cal_min: 0, cal_max: 6 });
+  const top = Math.max(Math.abs(ov.global_min || 0), ov.global_max || 0, 2.58);
+  // The corrected map holds only significant voxels, so it starts at its lowest one; the
+  // uncorrected map starts at z = 2.58, as Neurosynth Compose shows z maps.
+  const start = !uncorr && t.map && t.map.min_z ? Math.floor(t.map.min_z * 100) / 100 : (!uncorr && t.map && t.map.voxels === 0 ? top : 2.58);
+  const thr = $('thr'); thr.max = top.toFixed(2); thr.value = start.toFixed(2);
+  $('neg').disabled = !((ov.global_min || 0) < 0); if ($('neg').disabled) $('neg').checked = false;
+  ui.overlay = ov;
+  applySettings();
+  // Open on the largest cluster's peak, where the map has something to show.
+  if (t.clusters.length && !uncorr) goTo(t.clusters[0].xyz, document.querySelector('#clusters tr.go'));
+}
+function applySettings() {
+  const nv = ui.nv, ov = ui.overlay;
+  if (!nv || !ov) return;
+  const v = Number($('thr').value), top = Number($('thr').max);
+  $('thr-v').textContent = v.toFixed(2);
+  ov.cal_min = v; ov.cal_max = top; ov.cal_minNeg = -top; ov.cal_maxNeg = -v;
+  ov.colormapNegative = $('neg').checked ? 'winter' : '';
+  ov.alphaThreshold = $('outline').checked ? 5 : 0;
+  nv.overlayOutlineWidth = $('outline').checked ? 2 : 0;
+  nv.setCrosshairWidth($('xhair').checked ? 1 : 0);
+  nv.setInterpolation(true);
+  nv.updateGLVolume();
+}
+async function goTo(xyz, row) {
+  document.querySelectorAll('#clusters tr.on').forEach((r) => r.classList.remove('on'));
+  if (row) row.classList.add('on');
+  const nv = await ui.ready;
+  if (!nv) return;
+  nv.scene.crosshairPos = nv.mm2frac(xyz);
+  nv.createOnLocationChange();
+  nv.drawScene();
+}
+function showTarget() { drawTabs(); drawTarget(D.targets[ui.target]); showOverlay(); }
+
+for (const idName of ['thr', 'outline', 'neg', 'xhair']) $(idName).addEventListener('input', applySettings);
+$('uncorr').addEventListener('change', showOverlay);
+ui.ready = startViewer().then((nv) => { ui.nv = nv; status(''); return nv; })
+  .catch((e) => { status('The map viewer could not start: ' + e.message + '. The cluster table and the studies are below.'); return null; });
+if (D.targets.length) showTarget();
+else { $('tabs').append(el('p', { class: 'muted' }, 'This review defines no maps.')); status('No maps.'); }
+</script>

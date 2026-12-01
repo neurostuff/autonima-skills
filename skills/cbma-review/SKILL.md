@@ -17,7 +17,7 @@ stage has its own skill with the detailed instructions:
 |---|---|---|
 | 1. Search | `pubmed-search` (with `neurostore` first, when NeuroStore is the index) | scripts |
 | 2. Abstract screening | `screen-studies` | judges, in batches |
-| 3. Full-text retrieval | `fulltext-sources` | a script (PMC, then any local folders) |
+| 3. Full-text retrieval | `fulltext-sources` | a script (PMC, then any local folders; or NeuroStore's records) |
 | 4. Full-text screening | `screen-studies` | judges, in batches |
 | 5. Coordinate extraction | `extract-coordinates`, or `neurostore` records | judges, one study per batch; or a script |
 | 6. Analysis selection | `select-analyses` | judges, one study per batch |
@@ -67,20 +67,27 @@ this file's directory). `REVIEW` means the review folder, the one with
 
 There are two kinds of question, and they are asked differently.
 
-**Planning: few questions, then a draft.** Before `review.yaml` exists, ask only the
-questions that define the review:
-- **the route:** where the studies, their evidence and their coordinates come from (step 1
-  below);
-- **the judges' model** (step 2);
-- **the review question and population, the targets, and any neighbouring scope** (step 3).
+**Planning: few questions, in up to three rounds, then a draft.** Before `review.yaml`
+exists, ask only the questions that define the review, in rounds (steps 1 to 3 below).
+Each round is one AskUserQuestion call, which takes up to four questions, and each round
+asks only what the answers before it left open:
+1. **Where the studies come from, and the judges' model.**
+2. **The follow-up to the route, and the scope:** what the judges read (after NeuroStore)
+   or where the coordinates come from (after PubMed); the targets and any neighbouring
+   scope.
+3. **Where the articles come from,** only when the judges will read articles. A review
+   that reads NeuroStore's records has no third round.
 
-That is at most about eight questions. Use AskUserQuestion, which takes up to four
-related questions per call. Everything else goes into the draft with its recommended
-default. Show those defaults as one short list the user can change in a single reply.
-Don't ask about each one. The list always states:
+Never ask a question an earlier answer made irrelevant. Everything else goes into the
+draft with its recommended default. Show those defaults as one short list the user can
+change in a single reply. Don't ask about each one. The list always states:
 - **the publication years:** "all years" unless the user named a range;
 - **the coordinate source:** NeuroStore's analyses on the NeuroStore route;
-- **the text the full-text judges read:** the full text (trimmed is an option, below);
+- **what the judges read:** what the user chose in round 2.
+  - **With NeuroStore's records:** studies without a record are reported unavailable. To
+    read their articles instead, PMC (and any local folders) can be listed after the
+    `neurostore` source; say so in one line.
+  - **With full text:** the trimmed view is an option (below).
 - **full-text search:** off, with the record count it would give (NeuroStore route);
 - **the estimator and the corrector:** MKDA density with FDR, the package's default.
   Keep it, whatever is conventional in the field or the modality; offer ALE or
@@ -89,6 +96,10 @@ Don't ask about each one. The list always states:
 
 Other choices, such as cue modality, age limits or imaging methods, go in the same list
 when they apply.
+
+Leave out of the list, and out of the draft, anything the user need not decide. In
+particular, don't mention `search.email` or NCBI's contact recommendation: leave the key
+out unless the user gives an address.
 
 After the search, one more question asks for known studies (step 5). It is optional,
 and it is asked on its own.
@@ -121,58 +132,77 @@ system Python, and never run `pip install` without asking the user.
 If `REVIEW/review.yaml` exists, run `LEDGER init REVIEW` and continue from
 `LEDGER status REVIEW`. Otherwise plan the review with the user, in this order:
 
-1. **The route.** Ask one question: which route the review takes. The route sets where
-   studies are found, what screening reads, where coordinates come from, and most of the
-   cost, so it comes first.
-   - **NeuroStore route (recommended).** NeuroStore finds the studies
-     (`search.neurostore`), and its pre-extracted analyses supply the coordinates
-     (`extraction.neurostore`), so there is no extraction stage to pay for. On the
-     benchmark's queries NeuroStore returned about 2.7 times fewer records than PubMed,
-     with recall of the benchmark's included studies of 0.71 against PubMed's 0.85, and
-     its candidates mostly have coordinates already.
-   - **PubMed route.** PubMed finds the studies; every candidate's full text is fetched;
-     judges screen it and extract the coordinates from its tables. It covers the whole
-     literature, and it depends on how much full text the user can get. Always offer it;
-     never hide it.
-   - **Hybrids,** offered as variants in the same question, not as questions of their own:
-     - **PubMed search with NeuroStore's coordinates where a study has them:**
-       `extraction.neurostore` with `fallback: judged`. Judges extract only the studies
-       NeuroStore has no analyses for. It can reach studies a NeuroStore search cannot:
-       ones NeuroStore does not index, or indexes without coordinates. In the
-       cue-reactivity pilot those were 13 of the 38 benchmark studies the NeuroStore
-       search missed; whether a PubMed search finds them depends on its query, and has
-       not been measured.
-     - **NeuroStore search with judged extraction from the papers' tables:** NeuroStore
-       search and no `extraction.neurostore`.
-   - **Don't ask about the coordinate source on the NeuroStore route.** It is NeuroStore's
-     analyses; state it in the draft's defaults.
-   - **Full text** (`fulltext.sources`). On every route, full-text screening and selection
-     read each paper's text, so ask once whether the user has folders of downloaded
-     publisher HTML or XML to add after PMC open access.
-     - **Say plainly what PMC alone covers,** which is often a minority of candidates. In
-       the emotion regulation pilot, PMC gave usable text for 148 of 298 candidates. Of
-       the 64 benchmark-included studies the search found, 45 had no usable PMC text.
-     - A study with no text is reported as unavailable, never excluded.
-2. **The judges' model.** Ask which model the judges use, and recommend
-   `claude-sonnet-5-5` for every stage in Claude Code (`run_stage.py`'s default).
-   - **Never default to your own model.** A judge reads one batch and returns one JSON
-     response; a larger model mostly adds cost.
-   - **Record it in `review.yaml` under `judges: {harness, model}`.** It is registered
-     with the protocol and automatically used and enforced by `run_stage.py` across
-     resumed or compacted sessions so a review never silently switches judges midway.
-   - **With Codex,** ask for a model id and set `judges: {harness: codex, model: ...}`.
-3. **Scope:** the question, the population, and the meta-analytic targets.
-   - **Ask once about neighbouring scope.** When an adjacent paradigm shares the design of
-     the one the user named, ask whether it belongs, as its own target, pooled, or out of
-     scope. For example, "drug cue reactivity" neighbours natural-reward cues (food,
-     sexual), which use the same cue > neutral design. This question is cheap in
-     planning and costly after registration.
-   - **Give examples for each target:** one or two concrete contrasts it would include,
-     and one near-miss it would not, named explicitly. For a natural-reward cue target, a
-     near-miss is the monetary incentive delay task's anticipation cues: a cue paradigm
-     by some definitions, but not a depiction of the reward. Users correct definitions
-     more reliably on examples than on words.
-   - Settle the remaining choices as defaults in the draft (see Asking the user).
+Keep each option to a line or two: a new user should be able to answer without knowing
+the pipeline.
+
+1. **Round 1: where the studies come from, and the judges' model.** One call, two
+   questions. The route sets where studies are found, what the judges read, where
+   coordinates come from, and most of the cost, so it comes first.
+   - **Where the studies come from.**
+     - **NeuroStore (recommended):** NeuroStore's index of neuroimaging studies, which
+       already holds their coordinates (`search.neurostore`, `extraction.neurostore`), so
+       no coordinates are extracted by judges. On the benchmark's queries it returned
+       about 2.7 times fewer records than PubMed, with recall of the benchmark's included
+       studies of 0.71 against PubMed's 0.85.
+     - **PubMed:** the whole literature. Every candidate's full text is fetched and read,
+       so it depends on how much full text the user can get. Always offer it; never hide
+       it.
+   - **The judges' model.** Recommend `claude-sonnet-5-5` for every stage in Claude Code
+     (`run_stage.py`'s default).
+     - **Never default to your own model.** A judge reads one batch and returns one JSON
+       response; a larger model mostly adds cost.
+     - **Record it in `review.yaml` under `judges: {harness, model}`.** It is registered
+       with the protocol and automatically used and enforced by `run_stage.py` across
+       resumed or compacted sessions, so a review never silently switches judges midway.
+     - **With Codex,** ask for a model id and set `judges: {harness: codex, model: ...}`.
+2. **Round 2: the follow-up to the route, and the scope.** One call: the follow-up that
+   round 1's answer calls for, and the scope questions that apply.
+   - **After NeuroStore: what the judges read.**
+     - **NeuroStore's records (recommended):** NeuroStore's record of each study (each
+       analysis with its extracted contrast, task, scope, participants and design) instead
+       of the article (`fulltext.sources: [{type: neurostore}]`), with combined mode
+       (`screening.fulltext.select_analyses: true`): one judge per study. No article is
+       retrieved, so PMC coverage stops mattering, and judges read much less. Measured in
+       autonima over NeuroMetaBench's nine meta-analyses, the maps matched full text (mean
+       r² 0.52 against 0.51), with about 12% fewer of the benchmark's studies selected and
+       37% fewer judge calls; not yet measured in this package. Only studies with
+       NeuroStore features are reviewed; the others are unavailable (see the defaults
+       list).
+     - **Each article's full text:** retrieval fetches every candidate's article, and
+       judges read it. Choose it when the criteria need what only the article says.
+   - **After PubMed: where the coordinates come from.** The judges read each article's
+     full text either way.
+     - **NeuroStore's, where a study has them (recommended):** `extraction.neurostore`
+       with `fallback: judged`. Judges extract only the studies NeuroStore has no
+       analyses for.
+     - **Judges extract every study's coordinates** from its tables.
+   - **Don't ask about the coordinate source after choosing NeuroStore.** It is
+     NeuroStore's analyses; state it in the draft's defaults. A NeuroStore search with
+     judged extraction is possible on request (no `extraction.neurostore`), but not
+     offered.
+   - **Scope:** the question, the population, and the meta-analytic targets. Ask only
+     what the user's request left open.
+     - **Ask once about neighbouring scope.** When an adjacent paradigm shares the design
+       of the one the user named, ask whether it belongs, as its own target, pooled, or
+       out of scope. For example, "drug cue reactivity" neighbours natural-reward cues
+       (food, sexual), which use the same cue > neutral design. This question is cheap in
+       planning and costly after registration.
+     - **Give examples for each target:** one or two concrete contrasts it would include,
+       and one near-miss it would not, named explicitly. For a natural-reward cue target,
+       a near-miss is the monetary incentive delay task's anticipation cues: a cue
+       paradigm by some definitions, but not a depiction of the reward. Users correct
+       definitions more reliably on examples than on words.
+     - Settle the remaining choices as defaults in the draft (see Asking the user).
+3. **Round 3: where the articles come from,** only when the judges will read articles
+   (the PubMed route, or NeuroStore with full text). One question: PMC open access alone,
+   or PMC and folders of downloaded publisher HTML or XML the user has
+   (`fulltext.sources`). If they have folders, ask for the paths next.
+   - **Say plainly what PMC alone covers,** which is often a minority of candidates. In
+     the emotion regulation pilot, PMC gave usable text for 148 of 298 candidates. Of the
+     64 benchmark-included studies the search found, 45 had no usable PMC text.
+   - A study with no text is reported as unavailable, never excluded.
+   - **Never ask it in a review that reads NeuroStore's records.** Their fallback (PMC
+     after the `neurostore` source) is a line in the defaults list, not a question.
 4. **Draft `review.yaml`.** The format is in `references/review-spec.md`, and
    `references/example-review.yaml` is a starting point.
    - **Dates:** no `date_from` or `date_to` unless the user asked for a range. Most
@@ -188,8 +218,8 @@ If `REVIEW/review.yaml` exists, run `LEDGER init REVIEW` and continue from
      the default. Run `PYTHON SKILLS/neurostore/scripts/neurostore.py count REVIEW` and
      state its cost in records. In the cue-reactivity pilot it gave 4 times the records,
      and found 3% more of the benchmark's studies than a query without the imaging clause.
-   - **Text view:** full-text judges read the full text (`screening.fulltext.text: full`,
-     the default). The trimmed view (`text: trimmed`) is an option that roughly halves
+   - **Text view,** when the judges read articles: they read the full text
+     (`screening.fulltext.text: full`, the default). The trimmed view (`text: trimmed`) is an option that roughly halves
      what they read. Its effect on screening accuracy has not been measured, so offer it
      only as a cost saving, and never present it as the default.
    - Run `LEDGER init REVIEW`. It rejects unknown keys, so a typo fails loudly.
@@ -243,8 +273,11 @@ A pilot runs every stage on a small sample, then reviews the decisions with the 
    amendment the pilot re-judges the same studies. Studies the user named (step 5) are
    judged first, up to half the sample.
    - about 40 abstracts (`--limit 40 --random`);
-   - retrieval for the ones that pass;
-   - about 8 full texts (`--limit 8 --random`);
+   - retrieval for the ones that pass (with NeuroStore's records, the `neurostore` skill's
+     `records` first);
+   - about 8 full texts (`--limit 8 --random`). With NeuroStore's records, the pilot is
+     where the user sees what a record looks like: show one, and say the judges read it
+     instead of the article;
    - extraction, or the NeuroStore records and `import-analyses`;
    - selection for the included studies.
 2. **Open the review page.** The user reads and judges the decisions there, not in chat.
@@ -265,14 +298,22 @@ A pilot runs every stage on a small sample, then reviews the decisions with the 
    - **A verdict never changes a decision.**
    - **When the user clicks "Finish review",** the process exits and prints the findings
      as JSON: agreement per stage and group, and the disagreements and notes by
-     criterion. They are also in `REVIEW/pilot/findings.md`.
-3. **Turn the findings into edits.** Propose one edit per criterion the user disagreed
+     criterion. They are also in `REVIEW/pilot/findings.md`. The page closes its tab where
+     the browser allows; otherwise it asks the user to. In your first message after, tell the
+     user the page is done and its tab can be closed.
+   - **Verdicts name the decision they stand for:** "Disagree — include" means the user
+     thinks the study should have been included. An analysis × target disagreement may
+     come without a criterion: in or out says it, and `findings.md` gives the decision the
+     user wants ("should be include").
+3. **Parse flags first, if any** (`parse_flags` in the findings): see "After the review:
+   parse flags" below. They are not criteria disagreements and no criteria edit fixes them.
+4. **Turn the findings into edits.** Propose one edit per criterion the user disagreed
    on or noted, in the criterion's own words, starting from their note when they left
    one. Show which pilot decisions each edit would change.
    - **Read a paper yourself** only to draft an edit, never to overrule a judge.
    - **No browser at all** (a remote shell): fall back to `pilot.py sheet`, `record` and
      `summary`, which do the same in files and chat.
-4. **Amend, or continue.**
+5. **Amend, or continue.**
    - **The user has edits:** the pilot judged items, so this is an amendment. Give them
      the `amend` command (Registration, below) with the edits in `review.yaml`, then
      re-run the pilot's re-opened decisions and review those again.
@@ -283,13 +324,13 @@ A pilot runs every stage on a small sample, then reviews the decisions with the 
 
 `review_page.py` is how the user checks the judges, in a pilot and after a complete run.
 It is the same page for both. Its tabs follow the pipeline, and within a tab the
-decisions that matter most come first: the studies the user named, then the close calls,
+decisions that matter most come first: the studies the user named, then the borderline ones,
 then the decisions that are final or that silently drop a study.
 
 - **Studies the user named** (step 5 of Planning) lead every tab, and the Overview says
   where each one ended up: not found, excluded and on which criterion, without a text,
   or in which maps.
-- **A close call** is a decision one reading could turn: a study included with a
+- **A borderline decision** ("Borderline" on the page) is one a single reading could turn: a study included with a
   criterion left unclear, or excluded on a single criterion with another left unclear;
   an analysis selected on an unclear criterion, or left out although none failed.
 - **"Worth a look"** on the Overview of a complete run lists patterns across the run,
@@ -301,9 +342,9 @@ then the decisions that are final or that silently drop a study.
 | Tab | What it shows | What the user is checking |
 |---|---|---|
 | Overview | one tile per stage with what it kept and dropped; the studies the user named; in a complete run, the checks that fired; which criterion excluded how many studies; what each target collected and which criteria kept analyses out of it | that the losses are the ones they intended |
-| Abstracts | named studies, uncertain decisions, close calls, then excludes, then includes | studies dropped wrongly: an abstract exclude is final, an include gets a second look |
-| Full texts | named studies, decisions whose quote was not found, close calls, then excludes, then includes, then incomplete texts | exclusions, with the quote each rests on shown in the paper |
-| Analyses | named studies, close calls, included studies from which nothing was selected, then the rest; a table of each analysis × target, with the reason in the row when an analysis is out of every target | studies that silently contribute to no map |
+| Abstracts | named studies, uncertain decisions, borderline ones, then excludes, then includes | studies dropped wrongly: an abstract exclude is final, an include gets a second look |
+| Full texts | named studies, decisions whose quote was not found, borderline ones, then excludes, then includes, then incomplete texts | exclusions, with the quote each rests on shown in the paper |
+| Analyses | named studies, borderline ones, included studies from which nothing was selected, then the rest; a table of each analysis × target, with the reason in the row when an analysis is out of every target | studies that silently contribute to no map |
 | Targets | one target at a time: the analyses it selected, by name and study; why the others were left out; the most frequent words in their names; the map's clusters, and the studies behind the ones few studies support | that each map is built from the contrasts they meant |
 | Findings | agreement per group; disagreements and notes by criterion | what to change |
 
@@ -312,7 +353,42 @@ then the decisions that are final or that silently drop a study.
   share the user agrees with estimates the whole group. They can filter by the
   criterion that decided, and ask for more of any group.
 - **The page reads the review; it writes only `REVIEW/pilot/`:** the verdicts
-  (`feedback.jsonl`, marked `via: page`), notes on criteria, and `findings.md`.
+  (`feedback.jsonl`, marked `via: page`), notes on criteria, parse flags
+  (`parse_flags.jsonl`), and `findings.md`.
+- **Parse flags:** on a full text or an analyses view, "Was this study parsed wrongly?"
+  lets the user flag a study whose analyses were parsed wrongly, whoever parsed them
+  (NeuroStore, a records folder, or this review's judges): analyses merged or split, a
+  wrong contrast or direction, a missing analysis, wrong coordinates, wrong NeuroStore
+  features. A verdict says a judge decided wrongly from what it read; a flag says what it
+  read was wrong.
+
+## After the review: parse flags
+
+Few users flag a parse, but a flag on a study that matters is worth acting on. For each
+flag in the findings (or `pilot.py summary`'s `parse_flags`), ask one question:
+
+- **Parsed by NeuroStore:** offer to reparse the study from its article. Say what it
+  means before they choose:
+  - judges then read the article, not NeuroStore's record, and extract its coordinates
+    from its tables (the study is judged in full-text fallback mode);
+  - **it needs the article:** a PMC open-access paper (`article.pmcid` in the summary), or
+    a full text the user supplies in a local folder listed in `fulltext.sources`. Without
+    either it cannot be reparsed; say so;
+  - it is an amendment the user makes, adding the PMID to
+    `extraction.neurostore.reparse`. It re-opens that study's full-text, extraction and
+    selection decisions only;
+  - then: `needs-fulltext` and gathering (the study's article now replaces its record),
+    the `extraction` stage for it (in combined mode, before full-text screening), and the
+    stages after.
+  Offer also to report the flag to NeuroStore: `pilot.py parse-report REVIEW` writes
+  `results/parse_report.{json,md}` with NeuroStore's ids for each flagged analysis and, once
+  reparsed, the judges' parse beside it. Sending it is the user's to do.
+- **Parsed by this review's judges** (or a records folder): ask what is wrong, in their
+  words, if the flag's note does not say. A pattern ("each direction in a table is its own
+  analysis") becomes an `extraction.instructions` edit, an amendment that re-opens
+  extraction. A one-off is recorded in the flag's note and left for the audit.
+- **Record what they tell you in chat** with `pilot.py flag-parse`, marked `via: agent`.
+- Flags never change a decision, and a flag on a parse since replaced reads as reparsed.
 - **It stops** when the user finishes, or after three hours without a request. If the
   judges run a stage while it is open, the user selects Reload.
 - **Do not open the page's link yourself to enter verdicts.** The verdicts are the
@@ -446,6 +522,11 @@ pilot the user asked for. Otherwise, after each stage:
    screened on title and metadata; the `screen-studies` skill covers this.
 3. **Full-text retrieval:** first run `LEDGER needs-fulltext REVIEW`, then follow
    `fulltext-sources`. Report available, incomplete and unavailable counts by source.
+   **With NeuroStore's records** (a `type: neurostore` full-text source), run the
+   `neurostore` skill's `records` first: it writes the records the source serves. Report
+   how many studies have a record, and the reasons the others have none
+   (`status`: `fulltext_retrieval.without_neurostore_record`), and whether those are read
+   from articles or unavailable.
 4. **Full-text screening:** run the `fulltext` stage. Items whose text is
    unavailable are never batched.
    **Combined mode** (`screening.fulltext.select_analyses: true`, records mode only):
@@ -466,10 +547,10 @@ pilot the user asked for. Otherwise, after each stage:
      stage: judges extract exactly the studies NeuroStore had no analyses for.
    - **Without it,** those studies stay pending, and are reported.
 6. **Selection:** run the `selection` stage. Judges receive the paper's selection view
-   (title, abstract, full Methods, full Results, and table captions/footers/headers) and
-   the extracted analyses, and decide every analysis × target pair in compact form with
-   one concise verbatim `evidence` quote per analysis. Skip the stage if `review.yaml`
-   defines no targets.
+   (title, abstract, full Methods, full Results, and table captions/footers/headers), or
+   the NeuroStore record in a review that reads records, and the extracted analyses, and
+   decide every analysis × target pair in compact form with one concise verbatim
+   `evidence` quote per analysis. Skip the stage if `review.yaml` defines no targets.
 7. **Export and meta-analysis:** `LEDGER export REVIEW`, then follow `cbma-nimare`.
 
 ## Audit checklist (between stages; it is part of the method)
@@ -499,6 +580,12 @@ A stage runner does these and reports them. Without one, do them yourself.
 Report the final `results/prisma.json` counts to the user. Name every stage where
 items remain pending or unavailable, and list the files under `results/`.
 
+**Then show the results page,** `cbma-nimare` step 4: the maps in a viewer, their
+clusters, the studies in each map, and the method, in one page. Publish it as an
+artifact where you have an artifact tool (`report.py --artifact`); otherwise open
+`results/report.html`. Don't write a report page of your own: this one is built from
+the review's records, so its counts and maps are the review's.
+
 **Then offer the review page** (see "The review page"), and say what it is for: checking
 what each map was built from, and auditing a sample of the judges' decisions.
 - **Point the user at the Overview's "Worth a look" list and its three "What decided"
@@ -520,12 +607,13 @@ review.yaml                 the protocol (criteria, sources, targets)
 protocol/v001.json ...      registered protocol versions (append-only; the ledger writes these)
 search/records.jsonl        one record per PMID; search/search_log.json
 fulltext/index.jsonl        retrieval outcome per PMID; fulltext/raw/ cached downloads
-docs/<pmid>/                normalized text.md, tables/<id>.json, meta.json
+docs/<pmid>/                normalized text.md, tables/<id>.json, meta.json (or a NeuroStore record)
+neurostore/                 analyses.json, features.json, records/<pmid>.{md,analyses.json}, text_records.json
 work/<stage>/batch_*.json   batches waiting for judges; judge_responses/ per attempt
 decisions/<stage>.jsonl     accepted decisions (append-only; the ledger writes these)
 analyses/<pmid>.json        accepted, verified coordinate extractions
-pilot/                      the user's review: feedback.jsonl, criterion_notes.jsonl, findings.md
-results/                    prisma.json, criteria.json, nimads/, meta/
+pilot/                      the user's review: feedback.jsonl, criterion_notes.jsonl, parse_flags.jsonl, findings.md
+results/                    prisma.json, criteria.json, nimads/, meta/, report.html, parse_report.{json,md}
 ```
 
 ## Appendix: fallback without a judge CLI
@@ -539,7 +627,9 @@ read their inputs from files, which costs more tokens than the script's inline i
 2. **Dispatch one subagent per batch file,** at most about 8 at a time, with exactly
    this prompt, paths filled in (`<skill>` is the batch's `skill` field):
 
-   > Read `SKILLS/<skill>/SKILL.md` and follow it exactly. Your batch file is
+   > Read `SKILLS/<skill>/SKILL.md` and follow it exactly (if the batch has a
+   > `record_guidance` field, also read `SKILLS/<record_guidance>` and follow it for the
+   > items it covers). Your batch file is
    > `<batch path>`. Process every item in it and write your output to the path in
    > the batch's `output` field. Do not read or write any other part of the review
    > folder except the files the batch names. When done, reply with only the number

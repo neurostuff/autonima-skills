@@ -279,3 +279,21 @@ table.plain.thin td:last-child, table.plain.thin th:last-child { padding-left: 1
 table.plain.thin .clip { display: block; max-width: 100%; }
 
 .theme-toggle { font-size: 16px; line-height: 1; padding: 5px 9px; text-transform: none; letter-spacing: 0; }
+
+/* the help tour */
+.tour { position: fixed; z-index: 50; width: 320px; background: var(--surface); color: var(--ink);
+  border: 1px solid var(--accent); border-radius: var(--radius); padding: 12px 14px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, .25); }
+.tour h3 { font-size: 14px; margin: 2px 0 4px; }
+.tour .row { margin-top: 8px; }
+.tour-on { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+/* one-click verdicts per target */
+td.quick { white-space: nowrap; }
+td.quick .btn + .btn { margin-left: 4px; }
+.cell .v { font-size: 11px; }
+
+.parse select { padding: 4px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+.parse textarea { width: 100%; min-height: 54px; margin: 6px 0; border: 1px solid var(--line); border-radius: 6px;
+  padding: 6px 8px; background: var(--surface); }
+.parse .ticks { margin: 6px 0; }
+.parse label { display: inline-flex; gap: 6px; align-items: baseline; }

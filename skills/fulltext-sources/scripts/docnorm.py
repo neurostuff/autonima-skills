@@ -752,6 +752,15 @@ def parse_text(raw: bytes) -> dict:
             "reason": None if complete else "text file is very short; likely incomplete"}
 
 
+def parse_neurostore_record(raw: bytes) -> dict:
+    """A NeuroStore record (neurostore.py records): kept as written. It is complete by definition --
+    the record, not the article, is what the judges are meant to read -- and has no tables."""
+    text = raw.decode("utf-8")
+    title = next((line[len("Title: "):] for line in text.splitlines() if line.startswith("Title: ")), "")
+    return {"title": title, "abstract": "", "text_md": text.strip() + "\n", "tables": [], "complete": True,
+            "reason": None}
+
+
 def detect_format(path: Path, raw: bytes) -> str:
     head = raw[:4000].decode("utf-8", errors="replace").lower()
     if "<full-text-retrieval-response" in head or "elsevier.com/xml/svapi/article" in head:
@@ -774,6 +783,8 @@ def normalize(raw: bytes, fmt: str) -> dict:
         return parse_elsevier(raw)
     if fmt == "text":
         return parse_text(raw)
+    if fmt == "neurostore":
+        return parse_neurostore_record(raw)
     raise ValueError(f"unknown format {fmt!r}")
 
 

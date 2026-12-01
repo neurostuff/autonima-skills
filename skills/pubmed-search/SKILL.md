@@ -65,8 +65,8 @@ abstract. If any PMIDs are listed as missing from efetch, name them.
 
 - **API key:** none is needed. The limit is 3 requests per second; setting
   `NCBI_API_KEY` raises it to 10. The script keeps to the limit.
-- **Email:** set `search.email` in `review.yaml`. NCBI asks tools to identify a
-  contact.
+- **Email:** optional. `search.email` in `review.yaml` gives NCBI a contact address; leave
+  it out unless the user offers one, and don't ask for it.
 - **Re-running:** re-running rewrites `records.jsonl`. Abstract decisions for
   records whose title and abstract did not change stay valid, and new records are
   pending.

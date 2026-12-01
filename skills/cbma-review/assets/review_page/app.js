@@ -107,14 +107,25 @@ function criteriaTable(criteria, texts) {
       h('td', { class: effect(id, state) }, state.replace('_', ' ')))));
 }
 
-// The verdict bar: agree, or disagree with the criterion the judge misapplied and a note.
-function verdictBar({ existing, criteria, texts, deciding, onSave, agreeLabel }) {
+// What agreeing and disagreeing make the decision, so each button says where the study or the
+// analysis ends up, not only whether the judge was right.
+function outcomes(stage, decision) {
+  if (stage === 'selection') return decision ? { agree: 'Include', disagree: 'Exclude' } : { agree: 'Exclude', disagree: 'Include' };
+  return ({ include: { agree: 'Include', disagree: 'Exclude' }, exclude: { agree: 'Exclude', disagree: 'Include' },
+            uncertain: { agree: 'Uncertain', disagree: 'Exclude' },
+            incomplete: { agree: 'Incomplete', disagree: 'Text is complete' } })[decision] || null;
+}
+
+// The verdict bar: agree, or disagree with the criterion the judge misapplied and a note. With
+// `outcome`, the buttons name the decision each choice stands for. With `quick`, disagreeing saves
+// at once and the reason is optional (an analysis x target cell: in or out says it all).
+function verdictBar({ existing, criteria, texts, deciding, onSave, agreeLabel, outcome, quick }) {
   const ids = Object.keys(criteria);
   const state = { form: false, picked: new Set(), note: '', busy: false, all: false };
   const box = h('div', { class: 'inner' });
   const save = async (verdict) => {
     if (state.busy) return;
-    if (verdict === 'disagree' && !state.picked.size && !state.note.trim()) {
+    if (verdict === 'disagree' && !quick && !state.picked.size && !state.note.trim()) {
       banner('Pick the criterion the judge got wrong, or write a note.');
       return;
     }
@@ -131,17 +142,23 @@ function verdictBar({ existing, criteria, texts, deciding, onSave, agreeLabel })
     draw();
   };
   function draw() {
-    const keys = { a: () => save('agree'), d: open };
+    const disagree = quick ? () => save('disagree') : open;
+    const keys = { a: () => save('agree'), d: disagree };
+    const agreeText = agreeLabel || (outcome ? `Agree — ${outcome.agree}` : 'Agree');
+    const disagreeText = outcome ? `Disagree — ${outcome.disagree}` : 'Disagree';
     for (const k of ['Enter', 'Escape', '1', '2', '3', '4', '5', '6', '7', '8', '9']) delete S.keys[k];
     delete S.keys.Submit;
     if (!state.form) {
+      const why = `${existing && existing.criteria && existing.criteria.length ? ' (' + existing.criteria.join(', ') + ')' : ''}${existing && existing.note ? ': ' + existing.note : '.'}`;
       const said = existing
         ? h('span', { class: existing.verdict === 'agree' ? 'state-met' : 'state-not_met' },
-            existing.verdict === 'agree' ? 'You agreed.' : `You disagreed${existing.criteria.length ? ' (' + existing.criteria.join(', ') + ')' : ''}${existing.note ? ': ' + existing.note : '.'}`)
+            existing.verdict === 'agree' ? (outcome ? `You agreed: ${outcome.agree.toLowerCase()}.` : 'You agreed.')
+              : (outcome ? `You disagreed: ${outcome.disagree.toLowerCase()}` : 'You disagreed') + why,
+            quick && existing.verdict === 'disagree' ? h('button', { class: 'btn link small', onclick: open }, existing.criteria.length || existing.note ? ' Change the reason' : ' Add a reason (optional)') : null)
         : h('span', { class: 'muted' }, 'Was the judge right?');
       set(box, h('div', { class: 'row' }, said, h('span', { class: 'spacer' }),
-        h('button', { class: 'btn good', onclick: () => save('agree') }, agreeLabel || 'Agree', h('kbd', {}, 'A')),
-        h('button', { class: 'btn bad', onclick: open }, 'Disagree', h('kbd', {}, 'D'))));
+        h('button', { class: 'btn good', title: outcome ? `The judge was right: ${outcome.agree.toLowerCase()}` : null, onclick: () => save('agree') }, agreeText, h('kbd', {}, 'A')),
+        h('button', { class: 'btn bad', title: outcome ? `The judge was wrong: it should be ${outcome.disagree.toLowerCase()}` : null, onclick: disagree }, disagreeText, h('kbd', {}, 'D'))));
     } else {
       const note = h('textarea', { placeholder: 'What should it have decided, and why? (optional if you picked a criterion)' });
       note.value = state.note;
@@ -162,11 +179,12 @@ function verdictBar({ existing, criteria, texts, deciding, onSave, agreeLabel })
       keys.Escape = cancel;
       delete keys.d;
       set(box, 
-        h('div', { class: 'small muted' }, 'Which criterion did the judge get wrong?'),
+        outcome ? h('div', { class: 'small' }, h('strong', {}, `It should be: ${outcome.disagree.toLowerCase()}.`)) : null,
+        h('div', { class: 'small muted' }, quick ? 'Which criterion did the judge get wrong? (optional)' : 'Which criterion did the judge get wrong?'),
         h('div', { class: 'picks' }, picks,
           state.all || shown.length === ids.length ? null : h('button', { class: 'btn link small', onclick: () => { state.all = true; draw(); } }, 'Another criterion…')), note,
         h('div', { class: 'row' },
-          h('button', { class: 'btn bad', onclick: () => save('disagree') }, 'Save disagreement', h('kbd', {}, 'Enter')),
+          h('button', { class: 'btn bad', onclick: () => save('disagree') }, outcome ? `Save: ${outcome.disagree.toLowerCase()}` : 'Save disagreement', h('kbd', {}, 'Enter')),
           h('button', { class: 'btn', onclick: cancel }, 'Cancel', h('kbd', {}, 'Esc'))));
     }
     Object.assign(S.keys, keys);
@@ -185,9 +203,17 @@ function renderTop() {
       h('span', { class: 'tiny', title: 'Judged by ' + Object.entries(ov.judges).filter(([, v]) => v.length).map(([s, v]) => `${s}: ${v.map((p) => p[0]).join(', ')}`).join('; ') },
         `protocol v${ov.protocol.version}` + (ov.protocol.amendments ? `, ${plural(ov.protocol.amendments, 'amendment')}` : '')),
       h('span', { class: 'spacer' }),
+      h('button', { class: 'btn', title: 'How this view works', 'aria-label': 'How this view works', onclick: () => tour(S.view, true) }, '?'),
       themeToggle(),
       h('button', { class: 'btn', title: 'Read the decisions again, after the judges have run', onclick: reload }, 'Reload')),
-    h('nav', {}, VIEWS.map(([id, label]) => h('button', { 'aria-current': S.view === id ? 'page' : null, onclick: () => go(id) }, label))));
+    h('nav', {}, VIEWS.map(([id, label]) => h('button', { 'aria-current': S.view === id ? 'page' : null, onclick: () => go(id) }, viewLabel(id, label)))));
+}
+
+// In a review that reads NeuroStore's records, full-text screening reads records.
+function viewLabel(id, label) {
+  const rec = S.ov && S.ov.neurostore_records;
+  if (id !== 'fulltext' || !rec) return label;
+  return rec.judged_from_article ? 'Records & texts' : 'Full records';
 }
 
 // Light or dark. The page follows the system until the reader picks one; the choice is kept in
@@ -235,14 +261,14 @@ function viewOverview(main) {
   // Counts are coloured by what happened to the studies: kept, dropped, or undecided.
   const warn = (text) => ({ text: '⚠ ' + text, cls: 'flag' });
   const kept = (text) => ({ text, cls: 'kept' }), dropped = (text) => ({ text, cls: 'dropped' }), unsure = (text) => ({ text, cls: 'unsure' });
-  const close = (stage) => ov.close[stage] && unsure(plural(ov.close[stage], 'close call'));
+  const close = (stage) => ov.close[stage] && unsure(`${fmt(ov.close[stage])} borderline`);
   const inNoMap = ov.in_no_map, noCoordinates = (x.extracted || 0) - (x.with_analyses || 0);
   const tiles = [
     { label: 'Abstracts', view: 'abstract', n: a.include + a.uncertain, unit: 'passed', cls: 'kept',
       notes: some(a.uncertain && [kept(`${fmt(a.include)} included`), ', ', unsure(`${fmt(a.uncertain)} uncertain`)],
         a.exclude && dropped(`${fmt(a.exclude)} excluded`), close('abstract'), a.pending && `${fmt(a.pending)} not judged yet`) },
-    { label: 'Full texts', view: 'fulltext', n: f.include, unit: 'included', cls: 'kept',
-      notes: some(f.exclude && dropped(`${fmt(f.exclude)} excluded`), r.unavailable && `${fmt(r.unavailable)} without text`,
+    { label: viewLabel('fulltext', 'Full texts'), view: 'fulltext', n: f.include, unit: 'included', cls: 'kept',
+      notes: some(f.exclude && dropped(`${fmt(f.exclude)} excluded`), r.unavailable && `${fmt(r.unavailable)} without ${ov.neurostore_records ? 'a record' : 'text'}`,
         f.text_incomplete && `${fmt(f.text_incomplete)} incomplete`, close('fulltext'), f.pending && `${fmt(f.pending)} not judged yet`) },
     { label: 'Analyses', view: 'selection', n: x.analyses, unit: 'analyses',
       notes: some(`from ${plural(x.with_analyses, 'study', 'studies')}`,
@@ -335,12 +361,24 @@ function viewOverview(main) {
           h('td', { class: 'num dropped' }, fmt(t.out_shared)), h('td', { class: 'num dropped' }, fmt(t.out_own)))))))));
   }
 
+  const rec = ov.neurostore_records;
+  if (rec) {
+    add(page, h('div', { class: 'card' },
+      h('h3', {}, "Judged from NeuroStore's records"),
+      h('p', { class: 'small' }, `${plural(rec.judged_from_record, 'study', 'studies')} judged from NeuroStore's record of the study instead of the article` +
+        (rec.judged_from_article ? `, ${plural(rec.judged_from_article, 'study', 'studies')} from the article (no record; ${rec.fallback.join(', ')} after it)` : '') + '.'),
+      rec.without_record.length ? h('p', { class: 'small muted' }, 'Without a record: ',
+        rec.without_record.map((w, i) => [i ? '; ' : '', `${w.reason} (${plural(w.studies, 'study', 'studies')})`])) : null,
+      !rec.fallback.length && rec.without_record.length
+        ? h('p', { class: 'small muted' }, 'With no source after neurostore, these studies are unavailable, not excluded. List PMC or local folders after it to read their articles.') : null));
+  }
   if (ov.unavailable.length) {
     add(page, h('details', { class: 'card', id: 'unavailable' },
-      h('summary', {}, `${plural(ov.unavailable.length, 'study', 'studies')} passed abstract screening but had no full text`),
-      h('p', { class: 'muted small' }, 'Reported as unavailable, not excluded. Abstracts judged "include" come first: they are the likelier to belong. To add a paper, put it in a local folder and run retrieval again.'),
+      h('summary', {}, `${plural(ov.unavailable.length, 'study', 'studies')} passed abstract screening but had ${rec ? 'no NeuroStore record and no full text' : 'no full text'}`),
+      h('p', { class: 'muted small' }, 'Reported as unavailable, not excluded. Abstracts judged "include" come first: they are the likelier to belong. ' +
+        (rec ? 'To read their articles, list PMC or a local folder after the neurostore source and run retrieval again.' : 'To add a paper, put it in a local folder and run retrieval again.')),
       h('ul', { class: 'clean small' }, ov.unavailable.map((it) => h('li', {}, it.title || '(no title)',
-        h('div', { class: 'tiny' }, it.abstract === 'uncertain' ? 'abstract uncertain · ' : '', studyLinks(it)))))));
+        h('div', { class: 'tiny' }, it.abstract === 'uncertain' ? 'abstract uncertain · ' : '', it.no_record ? `${it.no_record} · ` : '', studyLinks(it)))))));
   }
   set(main, page);
 }
@@ -444,7 +482,7 @@ async function viewStage(main, stage) {
   const side = h('div', { class: 'side' }, filters);
   for (const g of gs) {
     if (!g.total) continue;
-    add(side, h('div', { class: 'lane-head', title: g.lane.hint },
+    add(side, h('div', { class: 'lane-head', 'data-lane': g.lane.id, title: g.lane.hint },
       h('h3', {}, h('span', {}, g.lane.label), h('span', { class: 'tiny num' }, `${fmt(g.done)} of ${fmt(g.total)} reviewed`))));
     add(side, h('ul', {}, g.shown.map((it) => h('li', {}, sideItem(stage, it, ui)))));
     const left = g.rows.length - g.shown.length;
@@ -468,7 +506,7 @@ function sideItem(stage, it, ui) {
     if (it.disagree) { mark = '✗'; cls = 'disagree'; } else if (reviewed(stage, it)) { mark = '✓'; cls = 'agree'; }
     meta = plural(it.n_analyses, 'analysis', 'analyses')
       + (it.n_selected ? ` · ${it.n_selected} selected` : (it.out_by.length ? ' · ' + it.out_by.join(' ') : ''))
-      + (it.close ? ` · ${plural(it.close, 'close call')}` : '') + (it.reviewed && !reviewed(stage, it) ? ' · partly reviewed' : '');
+      + (it.close ? ` · ${fmt(it.close)} borderline` : '') + (it.reviewed && !reviewed(stage, it) ? ' · partly reviewed' : '');
   } else {
     if (it.verdict) { mark = it.verdict.verdict === 'agree' ? '✓' : '✗'; cls = it.verdict.verdict; }
     meta = it.decision + (it.deciding.length ? ' · ' + it.deciding.join(', ') : '')
@@ -483,30 +521,33 @@ async function paneScreening(pane, stage, it) {
   const texts = (id) => S.data[stage].criteria[id];
   const read = h('div', { class: 'read' });
   add(read, h('h2', {}, it.title || '(no title)'),
-    h('div', { class: 'meta' }, studyLinks(it), it.source ? ` · text from ${it.source}` : ''),
+    h('div', { class: 'meta' }, studyLinks(it),
+      it.record ? " · judged from NeuroStore's record, not the article" : it.source ? ` · text from ${it.source}` : ''),
     h('div', { class: 'decision' }, h('span', { class: 'small muted' }, 'The judge decided'), chip(it.decision),
       it.deciding.length ? h('span', { class: 'small muted' }, 'because of') : null,
       it.deciding.map((c) => critTag(c, it.criteria[c], texts(c)))),
     it.deciding.map((c) => h('div', { class: 'small muted' }, critChip(c), ' ', texts(c))),
     h('p', { class: 'reason' }, it.reason),
-    it.close.length ? h('p', { class: 'small unsure' }, 'Close call: the judge left unclear ', it.close.map((c) => [critChip(c, texts(c)), ' '])) : null,
+    it.close.length ? h('p', { class: 'small unsure', title: BORDERLINE }, 'Borderline: the judge left ', it.close.map((c) => [critChip(c, texts(c)), ' ']),
+      'unclear. Reading it the other way would change the decision.') : null,
     it.flags.map((f) => h('p', { class: 'flag' }, '⚠ ' + f)));
 
   if (stage === 'abstract') {
     add(read, h('div', { class: 'section' }, h('h4', {}, 'Abstract'),
       h('div', { class: 'abstract' }, it.abstract || 'This record has no abstract. It was judged on its title and metadata.')));
   } else {
-    const evidence = h('div', { class: 'section' }, h('h4', {}, 'The quotes the judge relied on, in the paper'), h('p', { class: 'muted small' }, 'Loading…'));
+    const where = it.record ? 'in the NeuroStore record' : 'in the paper';
+    const evidence = h('div', { class: 'section' }, h('h4', {}, `The quotes the judge relied on, ${where}`), h('p', { class: 'muted small' }, 'Loading…'));
     const more = h('div', {});
     add(read, evidence, more);
     const key = 'fulltext:' + it.pmid;
     const fill = (d) => {
-      set(evidence, h('h4', {}, 'The quotes the judge relied on, in the paper'),
+      set(evidence, h('h4', {}, `The quotes the judge relied on, ${where}`),
         d.contexts.length ? d.contexts.map((c, i) => h('div', { class: 'quote' },
           i && d.contexts[i - 1].criterion === c.criterion ? null
             : h('div', { class: 'small' }, critChip(c.criterion), ' ', h('span', { class: 'muted' }, texts(c.criterion) || '')),
           c.found ? h('div', { class: 'ctx' }, (c.cut_before ? '…' : '') + c.before, h('mark', {}, c.match), c.after + (c.cut_after ? '…' : ''))
-            : h('div', {}, h('div', { class: 'ctx' }, `“${c.quote}”`), h('div', { class: 'flag' }, '⚠ These words were not found in the paper as quoted.'))))
+            : h('div', {}, h('div', { class: 'ctx' }, `“${c.quote}”`), h('div', { class: 'flag' }, `⚠ These words were not found ${where} as quoted.`))))
           : h('p', { class: 'muted small' }, 'The judge quoted nothing for this decision.'));
       set(more, 
         h('details', {}, h('summary', {}, 'Abstract'), h('div', { class: 'abstract' }, d.abstract || 'No abstract.')),
@@ -515,15 +556,18 @@ async function paneScreening(pane, stage, it) {
             h('div', { class: 'grid-wrap' }, h('table', { class: 'grid' }, t.grid.map((row) => h('tr', {}, row.map((c) => h('td', {}, c)))))),
             t.rows > t.grid.length ? h('p', { class: 'tiny' }, `First ${t.grid.length} of ${t.rows} rows.`) : null,
             t.footer ? h('p', { class: 'tiny' }, t.footer) : null)))
-          : h('p', { class: 'muted small' }, 'The file has no parsed tables.'),
-        fullTextToggle(it.pmid));
+          : h('p', { class: 'muted small' }, d.record
+            ? 'A NeuroStore record has no tables: it lists each analysis with its features and its number of peaks.'
+            : 'The file has no parsed tables.'),
+        fullTextToggle(it.pmid, d.record));
     };
     if (S.detail[key]) fill(S.detail[key]);
     else api('detail/fulltext/' + it.pmid).then((d) => { S.detail[key] = d; if (stageUi(stage).cur === it.pmid && S.view === stage) fill(d); }).catch((e) => banner(e.message));
   }
   add(read, h('details', {}, h('summary', {}, `All ${Object.keys(it.criteria).length} criteria, as the judge marked them`), criteriaTable(it.criteria, texts)));
+  if (stage === 'fulltext') add(read, parsePanel(it.pmid));
   set(pane, read, verdictBar({
-    existing: it.verdict, criteria: it.criteria, texts, deciding: it.deciding,
+    existing: it.verdict, criteria: it.criteria, texts, deciding: it.deciding, outcome: outcomes(stage, it.decision),
     onSave: async (verdict, criteria, note) => {
       it.verdict = await api('verdict', { stage, pmid: it.pmid, verdict, criteria, note });
       S.ovStale = true;
@@ -532,7 +576,7 @@ async function paneScreening(pane, stage, it) {
   }));
 }
 
-function fullTextToggle(pmid) {
+function fullTextToggle(pmid, record) {
   const holder = h('div', {});
   const btn = h('button', { class: 'btn small', onclick: async () => {
     btn.disabled = true;
@@ -540,7 +584,7 @@ function fullTextToggle(pmid) {
       const d = await api('text/' + pmid);
       set(holder, h('div', { class: 'fulltext' }, d.text), d.truncated ? h('p', { class: 'tiny' }, 'The text is cut here.') : null);
     } catch (e) { banner(e.message); btn.disabled = false; }
-  } }, 'Read the full text');
+  } }, record ? "Read NeuroStore's record" : 'Read the full text');
   add(holder, btn);
   return h('div', { class: 'section' }, holder);
 }
@@ -551,7 +595,8 @@ const mark = (v) => (v ? h('span', { class: 'v ' + v, title: `You ${v}d` }, v ==
 const breakable = (name) => name.split('_').flatMap((part, i) => (i ? [h('wbr'), '_' + part] : [part]));
 const tableLabel = (t) => (!t || t === 'record' || /^tbl/i.test(t) ? '' : (/^\d+$/.test(t) ? 'Table ' + t : t));
 
-const CLOSE = 'Selected on a criterion marked unclear, or left out although no criterion failed.';
+const BORDERLINE = 'Borderline: the judge left a criterion unclear, so reading it the other way would change the decision.';
+const CLOSE = 'Borderline: selected on a criterion the judge marked unclear, or left out although no criterion failed.';
 async function paneSelection(pane, it, ui) {
   const key = 'selection:' + it.pmid;
   if (!S.detail[key]) {
@@ -600,7 +645,7 @@ async function paneSelection(pane, it, ui) {
     const name = h('td', { class: 'name' },
       h('button', { class: 'btn link plain', 'aria-expanded': String(on), onclick: () => open(aid, '*') }, a.name || a.table || aid),
       h('div', { class: 'tiny' }, [tableLabel(a.table), plural(a.n_points || 0, 'peak')].filter(Boolean).join(' · '),
-        row.some((c) => c.close) ? h('span', { class: 'unsure', title: CLOSE }, ' · close call') : null), desc);
+        row.some((c) => c.close) ? h('span', { class: 'unsure', title: CLOSE }, ' · borderline') : null), desc);
     let cells;
     if (outOfAll(aid)) {
       cells = h('td', { colspan: targets.length }, h('button', { class: 'cell out wide', 'aria-expanded': String(on), onclick: () => open(aid, '*') },
@@ -611,7 +656,8 @@ async function paneSelection(pane, it, ui) {
         const c = (d.cells[aid] || {})[t];
         if (!c) return h('td', {}, h('span', { class: 'tiny' }, 'not judged'));
         return h('td', {}, h('button', { class: 'cell ' + (c.include ? 'in' : 'out'), 'aria-pressed': String(on && curTarget === t), title: c.reason,
-          onclick: () => open(aid, t) }, c.include ? 'In' : 'Out'));
+          onclick: () => open(aid, t) }, c.include ? 'In' : 'Out',
+          c.verdict ? h('span', { class: 'v ' + c.verdict.verdict }, c.verdict.verdict === 'agree' ? ' ✓' : ' ✗') : null));
       });
     }
     add(table, h('tr', { class: on ? 'on' : null }, name, cells, h('td', { class: 'num' }, mark(said(row)))));
@@ -628,15 +674,27 @@ async function paneSelection(pane, it, ui) {
           return h('tr', { class: curTarget === t ? 'on' : null },
             h('td', {}, h('button', { class: 'btn link', 'aria-pressed': String(curTarget === t), onclick: () => { ui.cell = [aid, t]; render(); } }, t)),
             h('td', {}, h('span', { class: 'chip' + (c.include ? ' include' : '') }, c.include ? 'In' : 'Out'),
-              c.close ? h('span', { class: 'unsure tiny', title: CLOSE }, ' close call') : null),
+              c.close ? h('span', { class: 'unsure tiny', title: CLOSE }, ' borderline') : null),
             h('td', { class: 'ids' }, c.deciding.filter((id) => !shared.includes(id)).map((id) => [critChip(id, texts(t)(id) || ''), ' '])),
-            h('td', {}, c.reason), h('td', { class: 'num' }, mark(c.verdict && c.verdict.verdict)));
+            h('td', {}, c.reason),
+            h('td', { class: 'quick' }, c.verdict ? mark(c.verdict.verdict) : [
+              h('button', { class: 'btn small good', title: `Agree: ${c.include ? 'include it in' : 'leave it out of'} ${t}`,
+                onclick: () => quickVerdict(aid, t, c, 'agree') }, '✓ Agree'),
+              h('button', { class: 'btn small bad', title: `Disagree: it should be ${c.include ? 'left out of' : 'included in'} ${t}`,
+                onclick: () => quickVerdict(aid, t, c, 'disagree') }, c.include ? '✗ Should be out' : '✗ Should be in')]));
         })))));
     }
   }
   add(read, h('div', { class: 'matrix-wrap' }, table));
 
   let barEl;
+  async function quickVerdict(aid, target, c, verdict) {
+    try {
+      c.verdict = await api('verdict', { stage: 'selection', pmid: it.pmid, analysis_id: aid, target, verdict, criteria: [], note: '' });
+      changed();
+      render();
+    } catch (e) { banner(e.message); }
+  }
   const hint = (text, button) => h('div', { class: 'verdict' }, h('div', { class: 'inner' }, h('div', { class: 'row' },
     h('span', { class: 'muted' }, text), h('span', { class: 'spacer' }), button)));
   const cur = curAid && d.cells[curAid];
@@ -644,6 +702,7 @@ async function paneSelection(pane, it, ui) {
     const c = cur[curTarget];
     barEl = verdictBar({
       existing: c.verdict, criteria: c.criteria, texts: texts(curTarget), deciding: c.deciding,
+      outcome: outcomes('selection', c.include), quick: true,
       onSave: async (verdict, picked, note) => {
         c.verdict = await api('verdict', { stage: 'selection', pmid: it.pmid, analysis_id: curAid, target: curTarget, verdict, criteria: picked, note });
         changed();
@@ -668,11 +727,12 @@ async function paneSelection(pane, it, ui) {
       // A shared criterion decides for every target, so one verdict covers them all.
       const criteria = Object.fromEntries(Object.entries(row[0].criteria).filter(([id]) => id.startsWith('G')));
       const existing = left.length ? null : (row.find((c) => c.verdict.verdict === 'disagree') || row[0]).verdict;
-      barEl = verdictBar({ existing, criteria, texts: (id) => all[id], deciding: shared, onSave: saveAll });
+      barEl = verdictBar({ existing, criteria, texts: (id) => all[id], deciding: shared, onSave: saveAll,
+        outcome: { agree: 'Exclude from every target', disagree: 'Include' }, quick: true });
     } else {
       const agree = () => saveAll('agree', [], '').catch((e) => banner(e.message));
       if (left.length) S.keys.a = agree;
-      barEl = hint(left.length ? 'To disagree, select the target.' : 'You have reviewed this analysis for every target.',
+      barEl = hint(left.length ? 'Agree or disagree per target in the row above, or agree with all of them here.' : 'You have reviewed this analysis for every target.',
         left.length ? h('button', { class: 'btn good', onclick: agree }, 'Agree', h('kbd', {}, 'A')) : null);
     }
   } else {
@@ -690,7 +750,9 @@ async function paneSelection(pane, it, ui) {
       left > 0 ? h('button', { class: 'btn good', onclick: agreeAll }, it.reviewed ? 'Agree with the rest' : `Agree with all ${plural(it.n_analyses, 'analysis', 'analyses')}`) : null);
   }
   if (d.fulltext_reason) add(read, h('details', {}, h('summary', {}, 'Why this study was included at full text'), h('p', { class: 'reason' }, d.fulltext_reason)));
-  if (d.has_text) add(read, fullTextToggle(it.pmid));
+  if (d.record) add(read, h('p', { class: 'muted small' }, "Judged from NeuroStore's record: each analysis's description is its block of extracted features. Select one to expand it."));
+  if (d.has_text) add(read, fullTextToggle(it.pmid, d.record));
+  add(read, parsePanel(it.pmid));
   set(pane, read, barEl);
 }
 
@@ -790,7 +852,7 @@ async function viewTargets(main) {
   }
 
   const barEl = cur ? verdictBar({
-    existing: cur.a.verdict, criteria: cur.a.criteria, texts, deciding: [],
+    existing: cur.a.verdict, criteria: cur.a.criteria, texts, deciding: [], outcome: outcomes('selection', true), quick: true,
     onSave: async (verdict, picked, note) => {
       cur.a.verdict = await api('verdict', { stage: 'selection', pmid: cur.s.pmid, analysis_id: cur.a.analysis_id, target: t.name, verdict, criteria: picked, note });
       delete S.detail['selection:' + cur.s.pmid];
@@ -810,7 +872,7 @@ async function viewTargets(main) {
 async function viewFindings(main) {
   const d = await api('findings');
   const page = h('div', { class: 'page' });
-  const total = Object.values(d.stages).reduce((n, s) => n + s.reviewed, 0);
+  const total = Object.entries(d.stages).reduce((n, [k, s]) => n + (k === 'parse_flags' ? s.length : s.reviewed), 0);
   add(page, h('div', { class: 'card' }, h('h2', {}, 'Your findings'),
     h('p', {}, total ? 'Your disagreements are grouped by the criterion you named, because a criterion is what an amendment can change. Your verdicts never change a decision themselves.'
       : 'You have not reviewed any decision yet. Start from the Overview.'),
@@ -819,7 +881,7 @@ async function viewFindings(main) {
       h('button', { class: 'btn', onclick: () => copy(d.markdown) }, 'Copy the summary'),
       h('span', { class: 'tiny', id: 'copied' }, ''))));
   for (const [stage, s] of Object.entries(d.stages)) {
-    if (!s.reviewed && !s.criteria.length) continue;
+    if (stage === 'parse_flags' || (!s.reviewed && !s.criteria.length)) continue;
     const card = h('div', { class: 'card' }, h('h2', {}, STAGE_NAME[stage][0].toUpperCase() + STAGE_NAME[stage].slice(1)),
       h('table', { class: 'plain' }, h('tr', {}, h('th', {}, 'Group'), h('th', { class: 'num' }, 'Decisions'), h('th', { class: 'num' }, 'Reviewed'), h('th', { class: 'num' }, 'Agreed')),
         s.lanes.filter((l) => l.size).map((l) => h('tr', {}, h('td', {}, l.label), h('td', { class: 'num' }, l.size), h('td', { class: 'num' }, l.reviewed),
@@ -844,7 +906,75 @@ async function viewFindings(main) {
     if (s.disagree || s.criteria.length) add(card, h('p', { class: 'tiny' }, `Changing a criterion here is an amendment, and it re-opens all ${fmt(s.decisions)} ${STAGE_NAME[stage]} decisions${S.ov.pilot ? '' : ', which the judges then decide again'}.`));
     add(page, card);
   }
+  const flags = d.stages.parse_flags || [];
+  if (flags.length) {
+    add(page, h('div', { class: 'card' }, h('h2', {}, 'Parses you flagged as wrong'),
+      h('p', { class: 'small muted' }, 'A flag says what the judge read was wrong, not how it judged, so no criteria edit fixes it. After the review the agent asks what to do about each one.'),
+      h('ul', { class: 'clean small' }, flags.map((f) => h('li', {},
+        h('div', {}, `${f.pmid}: ${f.title || ''}`),
+        h('div', { class: 'tiny' }, `Parsed by ${f.parsed_by} · ${f.issue_text}` + (f.analyses.length ? ` · ${f.analyses.join('; ')}` : '') + (f.note ? ` · “${f.note}”` : '')),
+        h('div', { class: 'tiny muted' }, parseNext(f)))))));
+  }
   set(main, page);
+}
+
+// What a parse flag leads to, in the words the agent will use after the review.
+function parseNext(f) {
+  if (f.reparse_requested) return 'Reparse requested: judges read the article and extract its tables.';
+  if (f.parsed_by === 'neurostore') {
+    const a = f.article || {};
+    const where = a.pmcid ? `It is in PMC (${a.pmcid}), so its article can be fetched.`
+      : a.local_sources && a.local_sources.length ? `Not in PMC; its article must be in a local folder (${a.local_sources.join(', ')}).`
+      : 'Not in PMC: a reparse needs you to supply its full text in a local folder.';
+    return `The agent will offer to reparse it from its article, judged then in full-text mode. ${where} The flag can also go to NeuroStore.`;
+  }
+  return 'Parsed by this review: the agent will ask you what is wrong, to fix the extraction instructions.';
+}
+
+// Flag a study's parse as wrong, whoever made it (NeuroStore, a records folder, or the judges).
+function parsePanel(pmid) {
+  const body = h('div', {}, h('p', { class: 'muted small' }, 'Loading…'));
+  const box = h('details', { class: 'section parse' }, h('summary', {}, 'Was this study parsed wrongly?'), body);
+  let loaded = false;
+  box.addEventListener('toggle', async () => {
+    if (!box.open || loaded) return;
+    loaded = true;
+    try { fill(await api('parse/' + pmid)); } catch (e) { set(body, h('p', { class: 'muted small' }, 'This study has no parsed analyses.')); }
+  });
+  function fill(d) {
+    const issue = h('select', {}, h('option', { value: '' }, 'Choose what is wrong'),
+      Object.entries(d.issues).filter(([k]) => k !== 'features' || d.parsed_by === 'neurostore')
+        .map(([k, text]) => h('option', { value: k }, text)));
+    if (d.flag) issue.value = d.flag.issue;
+    const ticks = d.analyses.map((a) => {
+      const cb = h('input', { type: 'checkbox', value: a.analysis_id });
+      cb.checked = !!(d.flag && d.flag.analysis_ids.includes(a.analysis_id));
+      return [cb, h('label', { class: 'small' }, cb, ` ${a.name || a.analysis_id}` + (a.n_points ? ` (${plural(a.n_points, 'peak')})` : ''))];
+    });
+    const note = h('textarea', { rows: 3, placeholder: 'What is wrong, in a sentence: for example "Table 1 has Reduce > Maintain and Maintain > Reduce blocks; they were merged."' });
+    note.value = (d.flag && d.flag.note) || '';
+    const status = h('span', { class: 'tiny' }, '');
+    const save = async (withdraw) => {
+      if (!withdraw && !issue.value) { status.textContent = 'Choose what is wrong first.'; return; }
+      try {
+        const out = await api('parse-flag', { pmid, issue: withdraw ? null : issue.value, note: note.value,
+          analysis_ids: withdraw ? [] : ticks.filter(([cb]) => cb.checked).map(([cb]) => cb.value) });
+        S.ovStale = true;
+        fill(out);
+      } catch (e) { banner(e.message); }
+    };
+    const who = { neurostore: "NeuroStore's parse", records: 'the records folder', judges: "this review's judges" }[d.parsed_by] || d.parsed_by;
+    set(body,
+      h('p', { class: 'small muted' }, `The analyses were parsed by ${who}. Flag the parse when what the judge read was wrong, for example two contrasts merged into one analysis. A flag never changes a decision.`),
+      d.flag ? h('p', { class: 'flag' }, `⚠ Flagged: ${d.issues[d.flag.issue]}` + (d.flag.current ? '' : ' (about an earlier parse; this study has been reparsed since)')) : null,
+      h('div', { class: 'row' }, issue),
+      ticks.length ? h('div', { class: 'ticks' }, h('div', { class: 'tiny muted' }, 'Which analyses (optional):'), ticks.map(([, label]) => h('div', {}, label))) : null,
+      note,
+      h('div', { class: 'row' }, h('button', { class: 'btn small', onclick: () => save(false) }, d.flag ? 'Update the flag' : 'Flag the parse'),
+        d.flag ? h('button', { class: 'btn small', onclick: () => save(true) }, 'Withdraw the flag') : null, status),
+      d.flag ? h('p', { class: 'tiny muted' }, parseNext({ ...d.flag, parsed_by: d.parsed_by, article: d.article, reparse_requested: d.reparse_requested })) : null);
+  }
+  return box;
 }
 function criterionBlock(stage, c) {
   let notebox = null;
@@ -874,15 +1004,111 @@ async function finish() {
     const d = await api('done', {});
     S.keys = {};
     set($('#top'), h('div', { class: 'top-row' }, h('h1', {}, S.ov.name)));
-    set($('#main'), h('div', { class: 'empty' }, h('h2', {}, 'Review finished'),
+    set($('#main'), h('div', { class: 'empty done' }, h('h2', {}, 'Review finished. You can close this tab.'),
       h('p', {}, 'Your verdicts and notes are saved, and the summary is in:'), h('p', { class: 'small' }, d.findings),
-      h('p', {}, 'Go back to the agent. It has your findings and will propose criteria edits from them, or continue the run if you had none. You can close this tab.')));
+      h('p', {}, 'Go back to the agent. It has your findings and will propose criteria edits from them, or continue the run if you had none.'),
+      h('button', { class: 'btn primary', onclick: () => { window.close(); banner('Your browser keeps tabs it did not open itself: close this one with its ×.'); } }, 'Close this tab')));
+    // Closes the tab when the browser allows a page to; most keep a tab the user opened.
+    window.close();
   } catch (e) { banner(e.message); }
+}
+
+// ------------------------------------------------------------------ help
+// A few steps per view, each pointing at a part of the page. Shown the first time a view opens
+// (remembered in this browser where storage works) and again from the "?" button.
+// Abstracts and full texts work the same way, so they share one tour: seen in one, it is not
+// shown again in the other. Steps whose part of the page is absent are skipped.
+const SCREENING_TOUR = [
+  ['.side', 'Decisions in groups', 'The judges’ decisions, grouped so the ones most worth a look come first. J and K move down and up.'],
+  [['.lane-head[data-lane="close"]', '.side'], 'Borderline decisions', 'A decision is borderline when the judge left a criterion unclear, so reading it the other way would change the decision: an include resting on an unclear criterion, or an exclude on a single failed criterion with another left unclear. They come first because one reading can flip them.'],
+  ['.read .decision', 'What the judge decided, and why', 'The decision, the criteria that decided it, and the judge’s reason. At full text, the quotes the judge relied on are shown in the text they read: the article, or NeuroStore’s record of the study.'],
+  ['.verdict', 'Your verdict', 'Agree, or disagree. Each button says what the decision becomes: “Disagree — include” means the study should have been included. A disagreement names the criterion the judge got wrong. Your verdicts never change a decision; they become proposed criteria edits.'],
+];
+const TOURS = {
+  overview: [
+    ['.tile', 'The stages, left to right', 'Each tile is one stage: what it kept, what it dropped, and how many decisions you have read. “Borderline” counts decisions resting on a criterion the judge left unclear, which one reading could flip. The highlighted tile is the next one to look at. Select a tile to read its decisions.'],
+    ['.card', 'What decided each stage', 'For each criterion, how many studies it excluded, and how many it excluded on its own: those come back if the criterion is wrong.'],
+  ],
+  abstract: SCREENING_TOUR,
+  fulltext: SCREENING_TOUR,
+  selection: [
+    ['.matrix', 'Analyses × targets', 'One row per analysis the study reports, one column per meta-analysis (target). In means the analysis goes into that target’s map. A borderline cell rests on a criterion the judge marked unclear.'],
+    ['.matrix td.name', 'Read an analysis', 'Select its name to see every target’s reason, and agree or disagree with each in one click. Select a description to expand it.'],
+    ['.verdict', 'Agree with all', 'When every cell of a study looks right, agree with all of them at once. A disagreement on a cell needs no reason: in or out says it.'],
+  ],
+  targets: [
+    ['.seg', 'One target at a time', 'Each button is a meta-analysis, with the number of analyses it collected.'],
+    ['.target-head', 'What the target collected', 'How many analyses and studies, what kept the others out, and its map’s largest clusters.'],
+    ['.matrix.picked', 'Read down the list', 'Every analysis the target collected, with the judge’s reason. Select one that does not belong and disagree: it should be excluded.'],
+  ],
+  findings: [
+    ['.card', 'Your findings', 'Your disagreements, grouped by the criterion you named. Finish the review to hand them to the agent.'],
+  ],
+};
+const tourKey = (view) => (view === 'abstract' || view === 'fulltext' ? 'screening' : view);
+function seenTour(view, mark) {
+  const key = 'review-tour-' + tourKey(view);
+  try {
+    if (mark) localStorage.setItem(key, '1');
+    return localStorage.getItem(key) === '1';
+  } catch (e) { return mark; }   // storage blocked: show each tour once per page load
+}
+const shownTours = new Set();
+function tour(view, force) {
+  const find = (sel) => (Array.isArray(sel) ? sel.map((s) => document.querySelector(s)).find(Boolean) : document.querySelector(sel));
+  const steps = (TOURS[view] || []).filter(([sel]) => find(sel));
+  if (!steps.length || (!force && (seenTour(view) || shownTours.has(tourKey(view))))) return;
+  shownTours.add(tourKey(view));
+  let i = 0, lit = null;
+  const pop = h('div', { class: 'tour', role: 'dialog', 'aria-live': 'polite' });
+  const close = () => {
+    if (lit) lit.classList.remove('tour-on');
+    pop.remove();
+    window.removeEventListener('resize', place);
+    seenTour(view, true);
+    if (S.closeTour === close) S.closeTour = null;
+  };
+  // Leaving the view ends its tour, and counts as having seen it.
+  if (S.closeTour) S.closeTour();
+  S.closeTour = close;
+  const show = () => {
+    if (lit) lit.classList.remove('tour-on');
+    const [sel, title, text] = steps[i];
+    lit = find(sel);
+    if (!lit) { close(); return; }
+    lit.classList.add('tour-on');
+    lit.scrollIntoView({ block: 'nearest' });
+    set(pop, h('div', { class: 'tiny muted' }, `${i + 1} of ${steps.length}`), h('h3', {}, title), h('p', { class: 'small' }, text),
+      h('div', { class: 'row' }, h('button', { class: 'btn link small', onclick: close }, 'Skip'), h('span', { class: 'spacer' }),
+        i ? h('button', { class: 'btn small', onclick: () => { i -= 1; show(); } }, 'Back') : null,
+        h('button', { class: 'btn small primary', onclick: () => { if (i + 1 < steps.length) { i += 1; show(); } else close(); } },
+          i + 1 < steps.length ? 'Next' : 'Done')));
+    place();
+  };
+  // Beside the element where there is room; a tall element (a table) gets the box in the
+  // bottom-right corner, so it never covers what it explains. Always inside the window, and
+  // placed again when the window changes size (a page opened in a hidden pane measures 0).
+  const place = () => {
+    if (!lit || !pop.isConnected) return;
+    const r = lit.getBoundingClientRect(), W = window.innerWidth, H = window.innerHeight, ph = pop.offsetHeight;
+    const room = (y) => y >= 8 && y + ph <= H - 8;
+    const below = r.bottom + 10, above = r.top - 10 - ph;
+    const corner = !room(below) && !room(above);
+    const top = room(below) ? below : room(above) ? above : H - ph - 16;
+    const left = corner ? W - 340 : Math.min(r.left, W - 340);
+    pop.style.top = `${Math.max(8, top)}px`;
+    pop.style.left = `${Math.max(8, left)}px`;
+  };
+  window.addEventListener('resize', place);
+  document.querySelectorAll('.tour').forEach((x) => x.remove());
+  document.body.appendChild(pop);
+  show();
 }
 
 // ------------------------------------------------------------------ routing
 async function render() {
   S.keys = {};
+  if (S.closeTour) S.closeTour();
   const m = location.hash.match(/^#\/(\w+)/);
   S.view = m && VIEWS.some(([id]) => id === m[1]) ? m[1] : 'overview';
   const main = $('#main');
@@ -893,6 +1119,7 @@ async function render() {
     else if (S.view === 'targets') await viewTargets(main);
     else if (S.view === 'findings') await viewFindings(main);
     else await viewStage(main, S.view);
+    tour(S.view, false);
   } catch (e) { banner(e.message); }
 }
 
