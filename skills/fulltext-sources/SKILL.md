@@ -31,6 +31,13 @@ fulltext:
       format: auto                    # auto | html | jats | elsevier | text
 ```
 
+A third type, `neurostore`, serves NeuroStore's record of each study instead of its
+article: its analyses with the features NeuroStore extracted. It must come first, needs
+`extraction.neurostore`, and reads what `neurostore.py records REVIEW` wrote, so run that
+before gathering. A study without a record falls through to the sources after it; with
+none after it, the study is unavailable. See the `neurostore` skill, "Records instead of
+full text".
+
 `elsevier` is the ScienceDirect full-text API's XML, as elsevier_coordinate_extractor
 saves it (`<pmid>/article.xml`). Auto-detection recognizes it. It is parsed by that
 package. The workspace environment that `install.sh` builds includes it, from the
@@ -90,7 +97,8 @@ download again. To re-parse after changing sources, run the same command.
   - It is still screened, and the screener may return `incomplete`.
   - Look for another source for it: a local folder, or ask the user.
 - **`unavailable`:** no source had anything. `fulltext/index.jsonl` gives each
-  source's reason.
+  source's reason; for the `neurostore` source, why NeuroStore has no record of the
+  study.
   - These are reported in PRISMA as "not retrieved".
   - They are never exclusions.
 

@@ -278,7 +278,7 @@ def test_findings_group_disagreements_by_criterion_and_finishing_writes_them(ser
     status, body, _ = call(server, "/api/done", {})
     assert status == 200 and server.finished
     text = Path(body["findings"]).read_text()
-    assert "### I2: Task fMRI" in text and "Count BOLD as fMRI" in text and "10000007, judged exclude: BOLD" in text
+    assert "### I2: Task fMRI" in text and "Count BOLD as fMRI" in text and "10000007, judged exclude, should be include: BOLD" in text
     report = page.report(server.snapshot, True)
     assert report["stages"]["abstract"]["disagreements_by_criterion"]["I2"]["note"] == "Count BOLD as fMRI"
 
@@ -359,3 +359,142 @@ def test_the_bundled_font_is_served_from_the_page_itself(server):
     assert call(server, "/fonts/LICENSE", token=False)[0] == 404              # only the listed files
     css = call(server, "/app.css", token=False)[1].decode()
     assert css.count("@font-face") == 4 and "fonts.googleapis" not in css
+
+
+def _as_records_review(review):
+    """The same review, reading NeuroStore's records: the first two studies judged from their record,
+    the next two from their article (PMC after the neurostore source); records for none of the rest."""
+    yaml = (review / "review.yaml").read_text()
+    (review / "review.yaml").write_text(yaml + "extraction:\n  neurostore: {}\n"
+                                        "fulltext:\n  sources:\n    - type: neurostore\n    - type: pmc\n")
+    pmids = [str(10000000 + i) for i in range(30)]
+    for p in pmids[:2]:
+        meta = review / "docs" / p / "meta.json"
+        meta.write_text(json.dumps(dict(json.loads(meta.read_text()), source="neurostore")))
+        for t in (review / "docs" / p / "tables").glob("*.json"):
+            t.unlink()
+    _write(review / "fulltext" / "index.jsonl",
+           [{"pmid": p, "status": "available", "source": "neurostore" if p in pmids[:2] else "pmc"} for p in pmids[:4]])
+    studies = {p: {"status": "ready"} for p in pmids[:2]}
+    studies.update({p: {"status": "unavailable", "reason": "no_features"} for p in pmids[2:6]})
+    (review / "neurostore").mkdir()
+    (review / "neurostore" / "text_records.json").write_text(json.dumps({"studies": studies}))
+    r = ledger.Review(review)
+    for stage in ("fulltext", "selection"):
+        path = review / "decisions" / f"{stage}.jsonl"
+        rows = [json.loads(line) for line in path.read_text().splitlines()]
+        _write(path, [dict(x, criteria_hash=r.criteria[stage]["hash"], input_hash=r.input_hash(stage, x["pmid"]))
+                      for x in rows])
+    return pmids
+
+
+def test_a_records_review_says_what_each_study_was_judged_from(review):
+    pmids = _as_records_review(review)
+    snap = page.Snapshot(review)
+    items = {it["pmid"]: it for it in snap.items("fulltext")}
+    assert items[pmids[0]]["record"] and not items[pmids[2]]["record"]
+    assert "a quote was not found in the paper" in items[pmids[2]]["flags"]
+    assert snap.fulltext_detail(pmids[0])["record"] and snap.text(pmids[0])["record"]
+    assert snap.selection_detail(pmids[0])["record"]
+    ov = snap.overview()
+    assert ov["neurostore_records"] == {"judged_from_record": 2, "judged_from_article": 2, "fallback": ["pmc"],
+                             "without_record": [{"reason": page.NO_RECORD["no_features"], "studies": 4}]}
+    # Studies 4 and 5 passed abstracts, have no record and no text: unavailable, with the reason.
+    assert {it["pmid"]: it["no_record"] for it in ov["unavailable"]} == {
+        pmids[4]: page.NO_RECORD["no_features"], pmids[5]: page.NO_RECORD["no_features"]}
+
+
+def test_a_review_that_reads_articles_shows_no_records(review):
+    ov = page.Snapshot(review).overview()
+    assert ov["neurostore_records"] is None and all(it["no_record"] is None for it in ov["unavailable"])
+
+
+def test_a_record_is_never_flagged_for_having_no_coordinate_table(review):
+    """The check for studies excluded on a coordinates criterion with no coordinate table in the file
+    fires for articles, never for records: a record has no tables by design."""
+    _as_records_review(review)
+    snap = page.Snapshot(review)
+    snap.criteria["fulltext"]["criteria"]["I2"] = "Whole-brain coordinates"
+
+    def fake(record):
+        return [{"pmid": str(20000000 + i), "decision": "exclude", "deciding": ["I2"], "record": record}
+                for i in range(6)]
+
+    snap._items["fulltext"], snap._checks = fake(True), None
+    assert "tables" not in {c["id"] for c in snap.checks()}
+    snap._items["fulltext"], snap._checks = fake(False), None
+    assert "tables" in {c["id"] for c in snap.checks()}
+
+
+def test_an_analysis_verdict_needs_no_reason_and_findings_say_what_it_should_be(server, review):
+    """In or out says it: a disagreement on an analysis x target cell may come without a criterion.
+    A screening disagreement still names what the judge got wrong."""
+    status, _, _ = call(server, "/api/verdict", {"stage": "selection", "pmid": "10000000", "analysis_id": "10000000-0",
+                                                 "target": "food", "verdict": "disagree", "criteria": [], "note": ""})
+    assert status == 200
+    status, _, _ = call(server, "/api/verdict", {"stage": "abstract", "pmid": "10000007", "verdict": "disagree",
+                                                 "criteria": [], "note": ""})
+    assert status == 400
+    text = call(server, "/api/findings")[1]["markdown"]
+    assert "10000000 (food > neutral × food), judged include, should be exclude: no note" in text
+
+
+def test_a_disagreement_names_the_decision_it_stands_for():
+    assert pilot.implied_decision("selection", "include") == "exclude"
+    assert pilot.implied_decision("abstract", "uncertain") == "exclude"
+    assert pilot.implied_decision("fulltext", "exclude") == "include"
+
+
+def test_a_parse_is_flagged_whoever_made_it_and_the_flag_never_changes_a_decision(review):
+    snap = page.Snapshot(review)
+    before = (review / "decisions" / "selection.jsonl").read_text()
+    view = snap.parse_view("10000000")
+    assert view["parsed_by"] == "judges" and len(view["analyses"]) == 3 and view["flag"] is None
+    out = snap.flag_parse({"pmid": "10000000", "issue": "merged", "analysis_ids": ["10000000-0"],
+                           "note": "Table 1 has two directions"})
+    assert out["flag"] == {"issue": "merged", "analysis_ids": ["10000000-0"], "note": "Table 1 has two directions",
+                           "current": True}
+    assert (review / "decisions" / "selection.jsonl").read_text() == before
+    snap = page.Snapshot(review)
+    [f] = snap.findings()["parse_flags"]
+    assert f["pmid"] == "10000000" and f["parsed_by"] == "judges" and f["analyses"] == ["food > neutral"]
+    assert "## Parses flagged as wrong" in snap.findings_markdown()
+    assert page.report(snap, False)["parse_flags"][0]["issue"] == "merged"
+    assert any("you flagged its parse" in x for it in snap.items("fulltext") if it["pmid"] == "10000000"
+               for x in it["flags"])
+    snap.flag_parse({"pmid": "10000000", "issue": None})              # withdrawn
+    assert page.Snapshot(review).findings()["parse_flags"] == []
+
+
+def test_a_parse_flag_needs_analyses_and_a_known_issue(review):
+    snap = page.Snapshot(review)
+    with pytest.raises(ledger.LedgerError, match="no parsed analyses"):
+        snap.flag_parse({"pmid": "10000003", "issue": "merged"})
+    with pytest.raises(ledger.LedgerError, match="issue must be one of"):
+        snap.flag_parse({"pmid": "10000000", "issue": "wrong"})
+    with pytest.raises(ledger.LedgerError, match="no analysis"):
+        snap.flag_parse({"pmid": "10000000", "issue": "merged", "analysis_ids": ["10000000-9"]})
+
+
+def test_the_parse_report_and_a_reparse_supersede_the_flag(review):
+    pilot.cmd_flag_parse(ledger.Review(review), "10000001", "contrast", [], "rest > task is task > rest")
+    report = pilot.cmd_parse_report(ledger.Review(review))
+    assert report["flags"] == 1 and report["reparsed"] == 0
+    md = (review / "results" / "parse_report.md").read_text()
+    assert "## 10000001" in md and "rest > task is task > rest" in md
+    # The study is parsed again: the flag is about a parse the review no longer uses.
+    a = json.loads((review / "analyses" / "10000001.json").read_text())
+    a["analyses"][0]["points"] = [dict(a["analyses"][0]["points"][0], xyz=[9, 9, 9])]
+    (review / "analyses" / "10000001.json").write_text(json.dumps(a))
+    flags = pilot.parse_flags(ledger.Review(review))
+    assert flags["10000001"]["current"] is False
+    assert pilot.cmd_parse_report(ledger.Review(review))["reparsed"] == 1
+
+
+def test_the_page_serves_and_takes_parse_flags(server, review):
+    status, body, _ = call(server, "/api/parse/10000000")
+    assert status == 200 and body["parsed_by"] == "judges"
+    status, body, _ = call(server, "/api/parse-flag", {"pmid": "10000000", "issue": "missing", "note": "Table 2"})
+    assert status == 200 and body["flag"]["issue"] == "missing"
+    rows = [json.loads(line) for line in (review / "pilot" / "parse_flags.jsonl").read_text().splitlines()]
+    assert rows[-1]["via"] == "page" and rows[-1]["parsed_by"] == "judges"

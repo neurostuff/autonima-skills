@@ -52,7 +52,7 @@ Check it with `claude auth status`, `codex login status`, or `gemini` (Google si
 confirms everything the review will need: the packages, and the judge CLI and its login.
 
 **Network:** outbound access to `eutils.ncbi.nlm.nih.gov` for search and PMC, and to
-`neurostore.org` when a review uses NeuroStore.
+`neurostore.org` when a review uses NeuroStore (search, coordinates or records).
 
 ## Use
 
@@ -61,19 +61,27 @@ In the agent, from the workspace:
 > Run the cbma-review skill on ./wm_schizophrenia. Pilot abstract screening on 50 records first.
 
 The `cbma-review` skill walks the stages. If `review.yaml` does not exist yet, it plans the
-review with you first, in a few questions:
-1. **The route.**
+review with you first, in up to three short rounds of questions, each asking only what your
+earlier answers left open:
+1. **Where the studies come from, and the judges' model.**
    - **NeuroStore (recommended):** NeuroStore finds the studies and supplies their
      coordinates.
-   - **PubMed:** PubMed finds them, and judges extract coordinates from the papers'
-     tables.
-   - **Hybrids:** for example, a PubMed search using NeuroStore's coordinates where a
-     study has them.
-2. **The judges' model:** Sonnet by default, never the orchestrator's own model.
-3. **The scope and targets,** including whether a neighbouring paradigm belongs.
+   - **PubMed:** PubMed finds them, and judges read the papers.
+   - **The judges' model:** Sonnet by default, never the orchestrator's own model.
+2. **The follow-up, and the scope.**
+   - **After NeuroStore, what the judges read:** NeuroStore's records (recommended),
+     each analysis with its extracted contrast, task, scope, participants and design,
+     with one judge per study and no article retrieved; or each article's full text.
+     With records, only studies NeuroStore has extracted features for are reviewed;
+     PMC and local folders can be listed after them for the rest.
+   - **After PubMed, where the coordinates come from:** NeuroStore's where a study has
+     them (recommended), or judges extract them from every paper's tables.
+   - **The scope and targets,** including whether a neighbouring paradigm belongs.
+3. **Where the articles come from,** only if the judges read articles: PMC open access,
+   and any folders of downloaded papers you have.
 
 It then drafts `review.yaml`, with the remaining choices as defaults you can change in one
-reply: all years, full text for the judges, and the estimator. The format is in
+reply: all years, what the judges read, and the estimator. The format is in
 `skills/cbma-review/references/review-spec.md`. The agent then runs the search; if you
 know studies that belong, it checks the search finds them.
 
@@ -115,13 +123,13 @@ the script with `--harness codex` or `--harness gemini`.
 |---|---|
 | [`cbma-review`](skills/cbma-review/SKILL.md) | orchestrator: stage order, rules, audit checklist; holds the ledger and the stage runner |
 | [`pubmed-search`](skills/pubmed-search/SKILL.md) | complete, de-duplicated PubMed search via E-utilities |
-| [`neurostore`](skills/neurostore/SKILL.md) | NeuroStore as the search index and as the source of extracted coordinates |
-| [`fulltext-sources`](skills/fulltext-sources/SKILL.md) | PMC open access plus any local folders of pre-downloaded articles |
+| [`neurostore`](skills/neurostore/SKILL.md) | NeuroStore as the search index, the source of extracted coordinates, and, optionally, the records judges read instead of full text |
+| [`fulltext-sources`](skills/fulltext-sources/SKILL.md) | PMC open access plus any local folders of pre-downloaded articles, or NeuroStore's records |
 | [`screen-studies`](skills/screen-studies/SKILL.md) | abstract and full-text screening against numbered criteria |
 | [`screen-and-select`](skills/screen-and-select/SKILL.md) | full-text screening and analysis selection in one pass (records mode) |
 | [`extract-coordinates`](skills/extract-coordinates/SKILL.md) | table → analyses → points, using autonima's analysis-boundary rules |
 | [`select-analyses`](skills/select-analyses/SKILL.md) | analysis × target inclusion decisions |
-| [`cbma-nimare`](skills/cbma-nimare/SKILL.md) | NiMADS export and NiMARE meta-analysis |
+| [`cbma-nimare`](skills/cbma-nimare/SKILL.md) | NiMADS export, NiMARE meta-analysis, and the results page with each map in NiiVue |
 
 | Agent | Role | Effort |
 |---|---|---|

@@ -275,8 +275,14 @@ def prepare(batch_path, skills_root):
     skills_body = '\n\n'.join(
         f'## Scientific skill: {name}\n' + _strip_file_io((Path(skills_root) / name / 'SKILL.md').read_text())
         for name in names)
+    if data.get('record_guidance'):
+        # Reviews that read NeuroStore's records: how to judge a record, beside the stage skill.
+        guidance = (Path(skills_root) / data['record_guidance']).resolve()
+        if not guidance.is_relative_to(Path(skills_root).resolve()) or guidance.suffix != '.md':
+            raise ValueError('record guidance must be a skills markdown file')
+        skills_body += '\n\n## Scientific skill supplement: reading NeuroStore records\n' + guidance.read_text()
     payload = {k: copy.deepcopy(v) for k, v in data.items()
-               if not k.startswith('_') and k not in ('output', 'texts_file')}
+               if not k.startswith('_') and k not in ('output', 'texts_file', 'record_guidance')}
     sources = []
     unreadable = []
 

@@ -11,6 +11,8 @@ the criterion that was misapplied, and can note what a criterion should say.
 What it writes, all under REVIEW/pilot/ (nothing else in the review changes):
 - feedback.jsonl          one verdict per line, marked `via: page` (pilot.py's format);
 - criterion_notes.jsonl   the user's notes on criteria;
+- parse_flags.jsonl       studies whose analyses the user says were parsed wrongly, by whoever
+                          parsed them (pilot.py's format; see pilot.py flag-parse);
 - findings.md             a readable summary, written when the user clicks "Finish review".
 
 A verdict never changes a decision: only judges and the ledger decide. Disagreements become a
@@ -18,18 +20,23 @@ protocol amendment, which the user makes (see cbma-review, Registration).
 
 Which decisions it puts first, at every stage: the studies the user named as belonging in the
 review (search/known_check.json, written by check_known.py), then
-- abstracts: uncertain ones, close calls, then excludes (an abstract exclude is final; an include
+- abstracts: uncertain ones, borderline ones, then excludes (an abstract exclude is final; an include
   gets a second look at full text), then includes;
-- full texts: decisions whose quote was not found in the paper, close calls, then excludes, then
+- full texts: decisions whose quote was not found in the paper, borderline ones, then excludes, then
   includes, then texts judged incomplete;
-- analyses: close calls, included studies from which nothing was selected, then the rest.
-A close call is a decision one reading could turn: a study included with a criterion left unclear,
+- analyses: borderline ones, included studies from which nothing was selected, then the rest.
+A borderline decision is one a single reading could turn: a study included with a criterion left unclear,
 or excluded on a single criterion with another left unclear; an analysis selected on an unclear
 criterion, or left out although no criterion failed.
 The Overview also says where each named study ended up and, for a complete run, lists the patterns
 worth a look (`Snapshot.checks`): only the ones that fire.
 Within each group the order is a seeded shuffle, so in a complete run the first N of a group are a
 random sample of it, and agreement on them estimates the group's.
+
+In a review that reads NeuroStore's records (a neurostore full-text source), it says which studies
+were judged from their record and which from their article, why the others have no record, and
+shows each analysis's block of features; the check for "no coordinate table in the file" skips
+records, which never have tables.
 
 Run it in the background: it prints one JSON line when it starts, and the findings as JSON when
 the user finishes (or after --idle-minutes without a request). The page's token is in the URL
@@ -69,17 +76,19 @@ MAX_TABLE_ROWS = 80
 KNOWN_LANE = ("known", "Studies you named", "You said these belong in the review. Check what the judges did with them.")
 LANES = {
     "abstract": [KNOWN_LANE, ("uncertain", "Uncertain", "The abstract did not settle a criterion. These show where a criterion is ambiguous."),
-                 ("close", "Close calls", "Excluded on a single criterion, with another left unclear."),
+                 ("close", "Borderline", "Excluded on a single criterion, with another left unclear: "
+                  "reading that one the other way could have kept the study."),
                  ("excluded", "Excluded", "Final at this stage: check for studies that belong."),
                  ("included", "Included", "These go on to full text, where they are judged again.")],
     "fulltext": [KNOWN_LANE, ("check", "Needs a look", "A quote the judge relied on was not found in the paper."),
-                 ("close", "Close calls", "Included with a criterion left unclear, or excluded on a single criterion with another left unclear."),
+                 ("close", "Borderline", "Included with a criterion left unclear, or excluded on a single criterion "
+                  "with another left unclear: reading the unclear one the other way would change the decision."),
                  ("excluded", "Excluded", "Final: an excluded study contributes nothing to any map."),
                  ("included", "Included", "Their analyses go on to selection."),
                  ("incomplete", "Text incomplete", "The file was not the whole article, so nothing was decided. "
                                                    "These go back to retrieval; supply the paper if you can.")],
     "selection": [KNOWN_LANE,
-                  ("close", "Close calls", "An analysis was selected on a criterion marked unclear, or left out "
+                  ("close", "Borderline", "An analysis was selected on a criterion marked unclear, or left out "
                                            "although no criterion failed."),
                   ("none_selected", "Nothing selected", "Included studies that contribute no analysis to any target."),
                   ("selected", "Selected", "Studies with at least one analysis in a target.")],
@@ -166,6 +175,21 @@ def find_context(text: str, norm: Tuple[str, List[int]], quote: str, pad: int = 
             "partial": len(parts) > 1}
 
 
+# Why NeuroStore has no record of a study (neurostore.py records), in the user's words.
+NO_RECORD = {
+    "no_features": "NeuroStore has its coordinates but no extracted features",
+    "features_for_other_version": "NeuroStore's features describe another version of the study",
+    "features_fetch_failed": "fetching its features failed; run records again",
+    "not_in_features_snapshot": "not in the frozen features file",
+    "not_in_neurostore": "not in NeuroStore",
+    "no_coordinates": "NeuroStore has no coordinates for it",
+    "no_coordinates_from_configured_sources": "no coordinates from the configured NeuroStore sources",
+    "no_kept_analyses": "no result analyses with coordinates",
+    "not_in_snapshot": "not in the frozen analyses file",
+    "fetch_failed": "the NeuroStore lookup failed; run records again",
+}
+
+
 class Snapshot:
     """The review as the page shows it. Built once, and again on reload; verdicts are kept live."""
 
@@ -181,6 +205,13 @@ class Snapshot:
         self.criteria = {s: rv.criteria[s] for s in pilot.STAGES}
         self.targets = list(self.criteria["selection"]["payload"]["targets"])
         self.known = ledger.known_studies(self.root)
+        # Reviews that read NeuroStore's records instead of articles (a neurostore full-text source):
+        # which studies have a record, and why the others have none.
+        self.records_mode = ledger.text_records(self.rv.spec)
+        index = self.root / "neurostore" / "text_records.json"
+        self.text_records = (json.loads(index.read_text()).get("studies") or {}) \
+            if self.records_mode and index.exists() else {}
+        self.flags = pilot.parse_flags(rv)
         self._checks: Optional[List[dict]] = None
         self.verdicts: Dict[tuple, dict] = {}
         for r in ledger.read_jsonl(pilot.feedback_path(rv)):
@@ -235,9 +266,9 @@ class Snapshot:
                           deciding=[] if r["decision"] == "incomplete" else deciding(r.get("criteria"), excluded),
                           reason=r.get("reason") or "", flags=[],
                           close=[])
-                # A close call: included with an inclusion criterion left unclear, or excluded on a
+                # Borderline: included with an inclusion criterion left unclear, or excluded on a
                 # single criterion with another left unclear. Unmentioned exclusion criteria on an
-                # include are normal and should not flood the close-calls lane.
+                # include are normal and do not make it borderline.
                 if r["decision"] == "include":
                     it["close"] = unclear_inclusion(r.get("criteria"))
                 elif excluded and len(it["deciding"]) == 1:
@@ -249,10 +280,13 @@ class Snapshot:
                 else:
                     it["evidence"] = [e for e in r.get("evidence") or [] if isinstance(e, dict)]
                     it["source"] = self.rv.fulltext_index.get(pmid, {}).get("source")
+                    it["record"] = self.is_record(pmid)
                     if r.get("ungrounded_evidence"):
-                        it["flags"].append("a quote was not found in the paper")
+                        it["flags"].append(f"a quote was not found in the {'record' if it['record'] else 'paper'}")
                     if r.get("text_view") == "trimmed":
                         it["flags"].append("judged on the trimmed view")
+                    if pmid in self.flags:
+                        it["flags"].append("you flagged its parse: " + pilot.PARSE_ISSUES[self.flags[pmid]["issue"]])
                     it["lane"] = "incomplete" if r["decision"] == "incomplete" else \
                         "check" if r.get("ungrounded_evidence") else "close" if it["close"] else \
                         ("excluded" if excluded else "included")
@@ -294,6 +328,21 @@ class Snapshot:
                 out.append(dict(it, verdict=_verdict(v)))
         return out
 
+    def is_record(self, pmid: str) -> bool:
+        """Whether the study was judged from NeuroStore's record of it, not from its article."""
+        return self.rv.fulltext_index.get(pmid, {}).get("source") == "neurostore"
+
+    def no_record_reason(self, pmid: str) -> Optional[str]:
+        """Why NeuroStore has no record of a study, in a records review; None otherwise."""
+        if not self.records_mode:
+            return None
+        entry = self.text_records.get(pmid)
+        if entry is None:
+            return "not looked up yet"
+        if entry.get("status") == "ready":
+            return None
+        return NO_RECORD.get(entry.get("reason"), entry.get("reason") or "no record")
+
     # ---------------------------------------------------------------- detail
     def fulltext_detail(self, pmid: str) -> dict:
         d = self.rv.doc_dir(pmid)
@@ -315,14 +364,15 @@ class Snapshot:
                            "coordinates": bool(t.get("coordinate_candidate")), "rows": len(grid),
                            "grid": grid[:MAX_TABLE_ROWS]})
         return {"pmid": pmid, "abstract": self.rv.records.get(pmid, {}).get("abstract") or "",
-                "contexts": contexts, "tables": tables}
+                "contexts": contexts, "tables": tables, "record": self.is_record(pmid)}
 
     def text(self, pmid: str) -> dict:
         path = self.rv.doc_dir(pmid) / "text.md"
         if not path.exists():
             raise ledger.LedgerError(f"no text for {pmid}")
         text = path.read_text()
-        return {"pmid": pmid, "text": text[:MAX_TEXT], "truncated": len(text) > MAX_TEXT}
+        return {"pmid": pmid, "text": text[:MAX_TEXT], "truncated": len(text) > MAX_TEXT,
+                "record": self.is_record(pmid)}
 
     def selection_detail(self, pmid: str) -> dict:
         a = self.analyses(pmid) or {"analyses": []}
@@ -346,6 +396,7 @@ class Snapshot:
                 cells[aid][target] = cell
         ft = self.decisions["fulltext"].get((pmid,)) or {}
         return {"pmid": pmid, "fulltext_reason": ft.get("reason"), "has_text": (self.rv.doc_dir(pmid) / "text.md").exists(),
+                "record": self.is_record(pmid),
                 "analyses": [{"analysis_id": x["analysis_id"], "name": x.get("name"),
                               "description": x.get("description"), "table": x.get("table_label"),
                               "caption": x.get("table_caption"), "n_points": x.get("n_points"),
@@ -478,7 +529,7 @@ class Snapshot:
         work = rv.work_dir("abstract")
         attempts: Dict[str, int] = {}
         max_attempts = 3
-        for runner in ("claude_runner", "codex_runner"):
+        for runner in ("claude_runner", "codex_runner", "gemini_runner"):
             path = work / runner / "state.json"
             if not path.exists():
                 continue
@@ -523,7 +574,7 @@ class Snapshot:
                            for c, text in self.criteria[stage]["criteria"].items()]
         passed_as = {k[0]: r["decision"] for k, r in self.decisions["abstract"].items()}
         unavailable = [dict(self._study(p), status=rv.fulltext_index.get(p, {}).get("status", "not_gathered"),
-                            abstract=passed_as.get(p))
+                            abstract=passed_as.get(p), no_record=self.no_record_reason(p))
                        for p in rv.abstract_passed()
                        if rv.fulltext_index.get(p, {}).get("status") not in ("available", "incomplete")]
         unavailable.sort(key=lambda it: it["abstract"] != "include")       # the likelier ones first
@@ -549,7 +600,23 @@ class Snapshot:
                 "in_no_map": sum(1 for it in selection if not it["n_selected"]),
                 "close": {s: sum(1 for it in self.items(s) if it["close"]) for s in pilot.STAGES},
                 "known": self.known_view(), "checks": [] if pilot_run else self.checks(),
-                "lanes": {s: self.lane_counts(s) for s in pilot.STAGES}, "superseded": superseded}
+                "lanes": {s: self.lane_counts(s) for s in pilot.STAGES}, "superseded": superseded,
+                "neurostore_records": self.records_view(),
+                "parse_flags": len(self.flags)}
+
+    def records_view(self) -> Optional[dict]:
+        """In a records review: how many studies were judged from NeuroStore's records and how many
+        from their articles, and why the others had no record. None in a review that reads articles."""
+        if not self.records_mode:
+            return None
+        rv = self.rv
+        judged = Counter("record" if self.is_record(p) else "article"
+                         for p in (k[0] for k in self.decisions["fulltext"]))
+        without = Counter(self.no_record_reason(p) for p in rv.abstract_passed() if self.no_record_reason(p))
+        fallback = [s.get("type") for s in (rv.spec.get("fulltext") or {}).get("sources") or []][1:]
+        return {"judged_from_record": judged["record"], "judged_from_article": judged["article"],
+                "without_record": [{"reason": k, "studies": n} for k, n in without.most_common()],
+                "fallback": fallback}
 
     def known_view(self) -> List[dict]:
         """Where each study the user named ended up, the ones that are not in a map first."""
@@ -574,7 +641,9 @@ class Snapshot:
                 row.update(outcome="Excluded at abstract", tone="bad", view="abstract",
                            deciding=deciding(ab.get("criteria"), True), reason=ab.get("reason") or "")
             elif ft is None and status not in (None, "available", "incomplete"):
-                row.update(outcome="No full text found", tone="warn")
+                why = self.no_record_reason(pmid)
+                row.update(outcome=f"No NeuroStore record ({why}), and no full text" if why else "No full text found",
+                           tone="warn")
             elif ft is None:
                 row.update(outcome=f"Abstract {'uncertain' if ab['decision'] == 'uncertain' else 'included'}; "
                                    "full text not judged yet", view="abstract")
@@ -624,11 +693,16 @@ class Snapshot:
         incomplete = [p for p, r in ft.items() if r["decision"] == "incomplete"]
         expected = sum(rate(ab.get(p)) for p in missing + incomplete)
         if expected >= 3 and expected >= 0.05 * included:
-            out.append({"id": "retrieval",
-                        "text": f"About {round(expected)} studies that belong are probably missing for want of a full text",
-                        "detail": f"{len(missing)} had no text and {len(incomplete)} an incomplete one, and "
-                                  f"{included} studies were included. Estimated from this run's inclusion rates.",
-                        "go": {"anchor": "unavailable"}})
+            if self.records_mode:
+                text = f"About {round(expected)} studies that belong are probably missing for want of a NeuroStore record"
+                detail = (f"{len(missing)} had no record and no full text, and {included} studies were included. "
+                          "Estimated from this run's inclusion rates. Listing PMC or local folders after the "
+                          "neurostore source reads their articles instead.")
+            else:
+                text = f"About {round(expected)} studies that belong are probably missing for want of a full text"
+                detail = (f"{len(missing)} had no text and {len(incomplete)} an incomplete one, and "
+                          f"{included} studies were included. Estimated from this run's inclusion rates.")
+            out.append({"id": "retrieval", "text": text, "detail": detail, "go": {"anchor": "unavailable"}})
 
         # Excluded for reporting no coordinates, when no coordinate table was parsed from the
         # file: a table that is an image or a supplement is invisible to the judge.
@@ -636,6 +710,9 @@ class Snapshot:
                  if re.search(r"coordinat|foci|peak", text, re.I)]
         blind = []
         for it in self.items("fulltext"):
+            # A NeuroStore record never has tables: its analyses with coordinates are listed in it.
+            if it.get("record"):
+                continue
             if it["decision"] == "exclude" and set(it["deciding"]) & set(about):
                 tables = (rv.doc_dir(it["pmid"]) / "tables").glob("*.json")
                 if not any(json.loads(t.read_text()).get("coordinate_candidate") for t in tables):
@@ -681,6 +758,31 @@ class Snapshot:
                 reviewed = sum(1 for it in rows if it["verdict"])
             out.append({"id": lane, "label": label, "hint": hint, "size": len(rows), "reviewed": reviewed})
         return out
+
+    # ----------------------------------------------------------- parse flags
+    def parse_view(self, pmid: str) -> dict:
+        """Who parsed a study's analyses, its current flag, and whether a reparse could read its article."""
+        origin = pilot.parse_origin(self.rv, pmid)
+        if origin is None:
+            raise ledger.LedgerError(f"{pmid} has no parsed analyses")
+        a = self.analyses(pmid) or {"analyses": []}
+        flag = self.flags.get(pmid)
+        return {"pmid": pmid, "parsed_by": origin["parsed_by"], "issues": pilot.PARSE_ISSUES,
+                "analyses": [{"analysis_id": x["analysis_id"], "name": x.get("name"), "table": x.get("table_label"),
+                              "n_points": x.get("n_points")} for x in a["analyses"]],
+                "flag": None if flag is None else {k: flag.get(k) for k in ("issue", "analysis_ids", "note", "current")},
+                "reparse_requested": pmid in self.rv.reparse,
+                "article": pilot.article_route(self.rv, pmid) if origin["parsed_by"] == "neurostore" else None}
+
+    def flag_parse(self, body: dict) -> dict:
+        pmid = str(body.get("pmid") or "")
+        issue = body.get("issue") or None
+        row = pilot.flag_row(self.rv, pmid, issue, [str(x) for x in body.get("analysis_ids") or []],
+                             (body.get("note") or "").strip() or None, via="page")
+        ledger.append_jsonl(pilot.parse_flags_path(self.rv), [row])
+        self.flags = pilot.parse_flags(self.rv)
+        self._items.pop("fulltext", None)
+        return self.parse_view(pmid)
 
     # -------------------------------------------------------------- verdicts
     def record(self, body: dict) -> dict:
@@ -767,6 +869,18 @@ class Snapshot:
                           "criteria": [{"id": c, "text": texts.get(c), "items": by_criterion.get(c, []),
                                         "note": notes.get(stage, {}).get(c)} for c in ids],
                           "all_criteria": texts}
+        out["parse_flags"] = self.flag_findings()
+        return out
+
+    def flag_findings(self) -> List[dict]:
+        """The user's parse flags, with what each one leads to after the review."""
+        out = []
+        for pmid, f in sorted(self.flags.items(), key=lambda kv: int(kv[0])):
+            names = [self._analysis_name(pmid, a) or a for a in f["analysis_ids"]]
+            out.append(dict(self._study(pmid), issue=f["issue"], issue_text=pilot.PARSE_ISSUES[f["issue"]],
+                            note=f.get("note"), parsed_by=f["parsed_by"], analyses=names, current=f["current"],
+                            reparse_requested=pmid in self.rv.reparse,
+                            article=pilot.article_route(self.rv, pmid) if f["parsed_by"] == "neurostore" else None))
         return out
 
     def findings_markdown(self) -> str:
@@ -791,10 +905,19 @@ class Snapshot:
                 for it in c["items"]:
                     where = (f" ({it.get('analysis') or it['analysis_id']} × {it['target']})"
                              if it.get("analysis_id") else "")
-                    out.append(f"- {it['pmid']}{where}, judged {it['judged']}: {it['note'] or 'no note'}. "
-                               f"{it['title']}")
+                    should = pilot.implied_decision(stage, it["judged"])
+                    out.append(f"- {it['pmid']}{where}, judged {it['judged']}, should be {should}: "
+                               f"{it['note'] or 'no note'}. {it['title']}")
             out += ["", f"Changing these criteria is an amendment that re-opens all {s['decisions']} "
                         f"{stage} decisions.", ""]
+        if f["parse_flags"]:
+            out += ["## Parses flagged as wrong", "",
+                    "A flag says what a judge read was wrong, not how it judged it, so no criteria edit fixes it.", ""]
+            for it in f["parse_flags"]:
+                what = f" ({', '.join(it['analyses'])})" if it["analyses"] else ""
+                out.append(f"- {it['pmid']}, parsed by {it['parsed_by']}: {it['issue_text']}{what}. "
+                           f"{it['note'] or 'no note'}. {it['title']}")
+            out.append("")
         return "\n".join(out) + "\n"
 
 
@@ -865,6 +988,8 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(snap.fulltext_detail(parts[2]))
                 elif parts[0] == "detail" and len(parts) == 3 and parts[1] == "selection":
                     self._json(snap.selection_detail(parts[2]))
+                elif parts[0] == "parse" and len(parts) == 2:
+                    self._json(snap.parse_view(parts[1]))
                 elif parts[0] == "text" and len(parts) == 2:
                     self._json(snap.text(parts[1]))
                 elif parts == ["targets"]:
@@ -895,6 +1020,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"recorded": snap.agree_rest(str(body.get("pmid") or ""))})
         elif self.path == "/api/criterion-note":
             self._json(snap.note(body))
+        elif self.path == "/api/parse-flag":
+            self._json(snap.flag_parse(body))
         elif self.path == "/api/reload":
             snap.load()
             self._json({"reloaded": True})
@@ -932,7 +1059,9 @@ def report(snap: Snapshot, finished: bool) -> dict:
                                                                                  "judged", "note")}
                                                                                for it in c["items"]]}
                                                           for c in v["criteria"]}}
-                       for s, v in f.items()},
+                       for s, v in f.items() if s in pilot.STAGES},
+            "parse_flags": [{k: it.get(k) for k in ("pmid", "issue", "note", "parsed_by", "analyses", "current",
+                                                     "reparse_requested", "article")} for it in f["parse_flags"]],
             "findings_file": str(pilot.feedback_path(snap.rv).parent / "findings.md") if finished else None}
 
 
