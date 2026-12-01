@@ -1,0 +1,74 @@
+# The default route: NeuroStore search, NeuroStore's coordinates, and judges reading
+# NeuroStore's record of each study instead of its article, in one pass per study
+# (combined mode). See README.md beside this file.
+name: wm_schizophrenia
+objective: >
+  Identify task-based functional neuroimaging studies of working memory in adults with
+  schizophrenia that report whole-brain activation coordinates, for a coordinate-based
+  meta-analysis of patient-control differences.
+
+judges:
+  harness: claude
+  model: claude-sonnet-5-5
+
+search:
+  # Topic terms only: NeuroStore indexes neuroimaging studies, so no fMRI or PET clause.
+  query: >-
+    (schizophreni*[tiab] OR schizoaffective[tiab]) AND ("working memory"[tiab]
+    OR n-back[tiab] OR sternberg[tiab] OR "delayed match*"[tiab])
+  neurostore:
+    search_full_text: false
+    data_type: coordinate
+
+screening:
+  abstract:
+    inclusion:
+      - Human participants with schizophrenia or schizoaffective disorder
+      - A working-memory task
+    exclusion:
+      - Review, meta-analysis, commentary, editorial or protocol without new data
+      - Animal study
+  fulltext:
+    inclusion:
+      - Adults (18+) with a DSM or ICD diagnosis of schizophrenia or schizoaffective disorder
+      - A healthy control group performing the same task
+      - A working-memory task during scanning
+    exclusion:
+      - Reanalysis of previously published data only
+    # Combined mode: the same judge also selects each included study's analyses.
+    select_analyses: true
+
+fulltext:
+  sources:
+    - type: neurostore
+    # - type: pmc               # uncomment to read the articles of studies without a record
+
+extraction:
+  neurostore: {}
+
+selection:
+  global:
+    inclusion:
+      - Whole-brain analysis (not restricted to a region of interest)
+    exclusion:
+      - Conjunction analysis
+      - Correlation with a behavioural or clinical covariate
+      - Functional connectivity (psychophysiological interaction or seed-based)
+  instructions: >
+    A working-memory condition against a control or baseline, or a load effect (high
+    load > low load), both count as working-memory contrasts.
+  targets:
+    - name: patients_gt_controls
+      description: Working-memory activation greater in patients than in controls
+      inclusion:
+        - Between-group contrast with patients greater than controls
+        - The contrast involves a working-memory condition
+    - name: controls_gt_patients
+      description: Working-memory activation greater in controls than in patients
+      inclusion:
+        - Between-group contrast with controls greater than patients
+        - The contrast involves a working-memory condition
+
+meta:
+  estimator: mkdadensity
+  corrector: fdr

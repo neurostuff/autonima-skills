@@ -37,7 +37,9 @@ and exits 4 if another process holds it, so a runner stopped by a usage limit (w
 keeps running) cannot be joined by a second runner on the same stage.
 
 Exit codes: 0 when nothing the stage can batch is pending; 3 when work remains; 1 on a
-ledger error; 4 when another live process holds the stage.
+ledger error; 4 when another live process holds the stage; 5 when the provider refused a
+call (a usage, session or rate limit: run again after it resets; attempts are refunded);
+6 when every remaining pending item has failed --max-attempts times.
 """
 
 from __future__ import annotations

@@ -1,8 +1,16 @@
 # A starting point. Copy to REVIEW/review.yaml and edit with the user.
+# The default route: NeuroStore search, NeuroStore's coordinates, and judges reading
+# NeuroStore's record of each study instead of its article, in one pass per study
+# (combined mode, screening.fulltext.select_analyses). The other routes:
+# - NeuroStore with full text: fulltext.sources lists pmc (and local folders) instead of
+#   neurostore, and select_analyses is left out.
+# - PubMed: no search.neurostore, an imaging clause in the query, fulltext.sources as above,
+#   and extraction.neurostore: {fallback: judged} (or no extraction.neurostore at all).
+# The package's examples/ folder has a complete file for each.
 name: wm_schizophrenia
 objective: >
-  Identify task-based fMRI studies of working memory in adults with schizophrenia
-  that report whole-brain activation coordinates, for a coordinate-based
+  Identify task-based functional neuroimaging studies of working memory in adults with
+  schizophrenia that report whole-brain activation coordinates, for a coordinate-based
   meta-analysis of patient-control differences.
 
 judges:
@@ -10,15 +18,18 @@ judges:
   model: claude-sonnet-5-5
 
 search:
+  # Topic terms only: NeuroStore indexes neuroimaging studies, so no fMRI or PET clause.
   query: >-
-    (schizophreni*[tiab]) AND ("working memory"[tiab] OR n-back[tiab] OR "sternberg"[tiab])
-    AND (fMRI[tiab] OR "functional magnetic resonance"[tiab] OR "functional MRI"[tiab])
+    (schizophreni*[tiab] OR schizoaffective[tiab]) AND ("working memory"[tiab]
+    OR n-back[tiab] OR sternberg[tiab] OR "delayed match*"[tiab])
+  neurostore:
+    search_full_text: false
+    data_type: coordinate
 
 screening:
   abstract:
     inclusion:
       - Human participants with schizophrenia or schizoaffective disorder
-      - Task-based functional neuroimaging (fMRI)
       - A working-memory task
     exclusion:
       - Review, meta-analysis, commentary, editorial or protocol without new data
@@ -26,20 +37,18 @@ screening:
   fulltext:
     inclusion:
       - Adults (18+) with a DSM or ICD diagnosis of schizophrenia or schizoaffective disorder
-      - A healthy control group scanned with the same task
-      - A working-memory task during fMRI
-      - Whole-brain results reported as stereotaxic peak coordinates (MNI or Talairach)
+      - A healthy control group performing the same task
+      - A working-memory task during scanning
     exclusion:
-      - Results reported only for regions of interest, with no whole-brain coordinates
-      - Review, meta-analysis or reanalysis of previously published data only
+      - Reanalysis of previously published data only
+    # Combined mode: the same judge also selects each included study's analyses.
+    select_analyses: true
 
 fulltext:
   sources:
-    # - type: neurostore       # NeuroStore route only: judges read NeuroStore's record of each study
-    #                          # instead of its article (needs extraction.neurostore); see the
-    #                          # neurostore skill. Sources after it serve studies without a record.
-    - type: pmc
-    # - type: local
+    - type: neurostore
+    # - type: pmc               # uncomment to read the articles of studies without a record
+    # - type: local             # and any folders of downloaded papers
     #   name: publisher_html
     #   path: /data/publisher_html
     #   pattern: "**/*.html"
@@ -47,7 +56,7 @@ fulltext:
     #   id_kind: pmid
 
 extraction:
-  drop_unverified: true
+  neurostore: {}
 
 selection:
   global:
@@ -56,17 +65,21 @@ selection:
     exclusion:
       - Conjunction analysis
       - Correlation with a behavioural or clinical covariate
+      - Functional connectivity (psychophysiological interaction or seed-based)
+  instructions: >
+    A working-memory condition against a control or baseline, or a load effect (high
+    load > low load), both count as working-memory contrasts.
   targets:
     - name: patients_gt_controls
-      description: Working-memory activation greater in patients than controls
+      description: Working-memory activation greater in patients than in controls
       inclusion:
         - Between-group contrast with patients greater than controls
-        - The contrast involves a working-memory condition (task > baseline or load effect)
+        - The contrast involves a working-memory condition
     - name: controls_gt_patients
-      description: Working-memory activation greater in controls than patients
+      description: Working-memory activation greater in controls than in patients
       inclusion:
         - Between-group contrast with controls greater than patients
-        - The contrast involves a working-memory condition (task > baseline or load effect)
+        - The contrast involves a working-memory condition
 
 meta:
   estimator: mkdadensity
