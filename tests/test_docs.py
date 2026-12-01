@@ -9,6 +9,7 @@ import contextlib
 import functools
 import importlib.util
 import io
+import os
 import re
 import shutil
 import subprocess
@@ -183,3 +184,35 @@ def test_the_orchestrators_starting_point_is_the_default_example():
     """The agent drafts from the skill's copy, and the docs show examples/: they must not drift apart."""
     ref = yaml.safe_load((SKILLS / "cbma-review/references/example-review.yaml").read_text())
     assert ref == yaml.safe_load((ROOT / "examples/wm-schizophrenia/review.yaml").read_text())
+
+
+# --------------------------------------------------------------------------- #
+# The documentation site (mkdocs.yml)
+# --------------------------------------------------------------------------- #
+
+def _nav_pages(items):
+    for item in items:
+        value = next(iter(item.values())) if isinstance(item, dict) else item
+        if isinstance(value, list):
+            yield from _nav_pages(value)
+        else:
+            yield value
+
+
+def test_every_doc_page_and_example_is_in_the_site_nav():
+    nav = set(_nav_pages(yaml.safe_load((ROOT / "mkdocs.yml").read_text())["nav"]))
+    pages = {p.relative_to(ROOT / "docs").as_posix() for p in (ROOT / "docs").rglob("*.md")}
+    examples = {"examples/index.md"} | {f"examples/{p.parent.name}/index.md" for p in EXAMPLES}
+    assert pages | examples == nav
+
+
+def test_the_site_builds_strictly(tmp_path):
+    """Broken links or anchors on the site, after the hook rewrites them, fail the build."""
+    pytest.importorskip("mkdocs")
+    pytest.importorskip("material")
+    out = subprocess.run([sys.executable, "-m", "mkdocs", "build", "--strict", "-q", "-d", str(tmp_path / "site")],
+                         cwd=ROOT, capture_output=True, text=True, timeout=300,
+                         env={**os.environ, "NO_MKDOCS_2_WARNING": "1"})
+    assert out.returncode == 0, out.stderr
+    page = (tmp_path / "site/examples/wm-schizophrenia/index.html").read_text()
+    assert 'id="reviewyaml"' in page and "claude-sonnet-5-5" in page

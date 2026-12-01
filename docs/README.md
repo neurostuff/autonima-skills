@@ -1,4 +1,14 @@
-# Documentation
+# autonima-skills
+
+Run a coordinate-based neuroimaging meta-analysis as a systematic review, inside the coding
+agent you already use: Claude Code, Codex, or Gemini CLI.
+- **The agent plans with you:** it plans the review, finds the studies in NeuroStore or
+  PubMed, and runs every stage.
+- **Judges decide:** fresh sessions of your agent's own CLI, running on your subscription,
+  screen the studies and select their analyses.
+- **Scripts keep the record:** every decision is validated and recorded under criteria you
+  registered first.
+- **You get maps:** one NiMARE map per target, and a results page to share.
 
 New here? Start with the [quick start](quickstart.md), then [how it works](how-it-works.md).
 

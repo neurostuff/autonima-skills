@@ -40,6 +40,9 @@ walk-through, with what to expect at each step, is in
 
 ## Documentation
 
+The documentation is published at **[neurostuff.github.io/autonima-skills](https://neurostuff.github.io/autonima-skills/)**,
+and is also readable here, in [`docs/`](docs/README.md):
+
 | | |
 |---|---|
 | [Quick start](docs/quickstart.md) | install, a first review, and what each step shows you |
@@ -108,6 +111,15 @@ The tests run offline, against fixtures and fake judge CLIs. They cover:
 - one review through every stage;
 - these docs: every example is a valid `review.yaml`, every documented flag exists, and
   every link resolves.
+
+To preview the documentation site as you edit it:
+
+```bash
+uv run --group docs mkdocs serve
+```
+
+Pull requests build it with `--strict`, so a broken link or anchor fails the check. Main
+publishes it to GitHub Pages (`.github/workflows/docs.yml`).
 
 ## Status
 

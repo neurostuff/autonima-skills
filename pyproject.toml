@@ -15,6 +15,8 @@ elsevier = [
   "elsevier-coordinate-extraction @ git+https://github.com/neurostuff/elsevier_coordinate_extractor@d30f0fee779cff491aaf639e88a1b74f8d4050a1",
 ]
 test = ["pytest>=8"]
+# The documentation site (mkdocs.yml): `uv run --group docs mkdocs serve`. Not installed into workspaces.
+docs = ["mkdocs>=1.6,<2", "mkdocs-material>=9.6,<10"]
 
 [tool.uv]
 package = false
