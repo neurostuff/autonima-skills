@@ -250,8 +250,8 @@ def validate_spec(spec: dict) -> None:
     if "judges" in spec and spec["judges"] is not None:
         judges = spec["judges"]
         _check_keys(judges, "judges", "judges")
-        if "harness" in judges and judges["harness"] not in ("claude", "codex"):
-            raise LedgerError("judges.harness must be claude or codex")
+        if "harness" in judges and judges["harness"] not in ("claude", "codex", "gemini"):
+            raise LedgerError("judges.harness must be claude, codex, or gemini")
         if "model" in judges and (not isinstance(judges["model"], str) or not judges["model"].strip()):
             raise LedgerError("judges.model must be a non-empty string")
     _check_keys(spec.get("search") or {}, "search", "search")
@@ -1561,7 +1561,7 @@ def cmd_check(rv: "Review", harness: str = "claude") -> dict:
                 required=False)
         except neurostore.NeuroStoreError as exc:
             add("neurostore_query", False, str(exc))
-    cli = {"claude": "claude", "codex": "codex"}[harness]
+    cli = {"claude": "claude", "codex": "codex", "gemini": "gemini"}[harness]
     if not shutil.which(cli):
         add("judge_cli", False, f"`{cli}` is not on PATH; judges run as `{cli}` sessions")
     elif harness == "claude":
@@ -1571,6 +1571,28 @@ def cmd_check(rv: "Review", harness: str = "claude") -> dict:
             ok = False
         add("judge_cli", ok, "logged in" if ok else
             "the claude CLI is not logged in; the user runs `claude auth login` in a terminal")
+    elif harness == "gemini":
+        gemini_dir = Path.home() / ".gemini"
+        settings_auth = False
+        settings_file = gemini_dir / "settings.json"
+        if settings_file.exists():
+            try:
+                gsettings = json.loads(settings_file.read_text())
+                if isinstance(gsettings, dict):
+                    sec_auth = (gsettings.get("security") or {}).get("auth") or {}
+                    settings_auth = bool(sec_auth.get("selectedType") or gsettings.get("selectedAuthType"))
+            except (OSError, ValueError):
+                pass
+        if os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY"):
+            add("judge_cli", True, "API key set")
+        elif os.environ.get("GOOGLE_GENAI_USE_VERTEXAI") or os.environ.get("GOOGLE_APPLICATION_CREDENTIALS"):
+            add("judge_cli", True, "Vertex AI / ADC configured")
+        elif (gemini_dir / "oauth_creds.json").exists() or settings_auth:
+            add("judge_cli", True, "logged in (~/.gemini)")
+        else:
+            add("judge_cli", False,
+                "the gemini CLI does not appear to be logged in; run `gemini` in a terminal to sign in, "
+                "or set GEMINI_API_KEY")
     else:
         try:
             proc = subprocess.run([cli, "login", "status"], capture_output=True, text=True, timeout=60)
@@ -2027,7 +2049,7 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("check", help="before registering: are this review's dependencies and judge CLI usable?")
     p.add_argument("review_dir", type=Path)
-    p.add_argument("--harness", choices=("claude", "codex"), default=None)
+    p.add_argument("--harness", choices=("claude", "codex", "gemini"), default=None)
     for name in ("init", "needs-fulltext", "status"):
         p = sub.add_parser(name)
         p.add_argument("review_dir", type=Path)

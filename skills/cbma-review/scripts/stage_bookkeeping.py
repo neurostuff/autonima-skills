@@ -1,4 +1,4 @@
-"""Mechanical retry identities and pending-batch filtering, shared by both harnesses."""
+"""Mechanical retry identities and pending-batch filtering, shared across harnesses."""
 import hashlib
 import json
 from pathlib import Path
@@ -59,8 +59,11 @@ def provider_blocked(error):
     # runs: 216 and 728 refused calls), each counted against the study's attempt cap. "You've hit
     # your 5-hour limit" then slipped past "[a-z ]*" (471 refused selection calls in a pilot).
     return bool(re.search(r'\b429\b|rate[_ -]?limit|usage limit|session limit|weekly limit|'
-                          r'hit your [\w -]*limit|quota|'
+                          r'hit your [\w -]*limit|quota|too many requests|'
+                          r'resource[_ ]?exhausted|model[_ ]?capacity[_ ]?exhausted|'
                           # "Failed to authenticate: OAuth session expired" when the CLI's login lapsed.
                           r'authenticat|oauth|not logged in|/login|unauthorized|HTTP (?:401|403)|'
+                          r'api key not valid|invalid[_ ]?api[_ ]?key|invalid[_ ]?grant|'
+                          r'could not load the default credentials|'
                           r'insufficient credits',
                           error or '', re.I))

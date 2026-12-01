@@ -435,3 +435,214 @@ def test_a_random_pilot_judges_the_studies_the_user_named_first(tmp_path, capsys
     state = json.loads((rv / "work" / "abstract" / "claude_runner" / "state.json").read_text())
     scope = list(state["pilots"].values())[0]
     assert left_out in scope and len(scope) == 2             # half the pilot at most; the rest random
+
+
+FAKE_GEMINI = r'''
+import json, os, re, sys
+args = sys.argv[1:]
+prompt = sys.stdin.read()
+open(sys.argv[0] + ".calls", "a").write(json.dumps({
+    "prompt": prompt,
+    "argv": args,
+    "cwd": os.getcwd(),
+    "system_md": os.environ.get("GEMINI_SYSTEM_MD"),
+    "settings_path": os.environ.get("GEMINI_CLI_SYSTEM_SETTINGS_PATH"),
+    "batch_judge": os.environ.get("CBMA_BATCH_JUDGE"),
+}) + "\n")
+if os.environ.get("FAKE_QUOTA") == "1":
+    sys.stderr.write("Error 429 RESOURCE_EXHAUSTED: Quota exceeded for model\n")
+    sys.exit(1)
+if os.environ.get("FAKE_QUOTA_JSON") == "1":
+    print(json.dumps({"error": {"type": "ApiError", "message": "MODEL_CAPACITY_EXHAUSTED"}}))
+    sys.exit(1)
+batch = json.load(open(re.search(r"^CBMA_SINGLE_RESPONSE_V\d batch=(.+)$", prompt, re.M).group(1)))
+lines = prompt.split("\n")
+start = next(i for i, line in enumerate(lines) if line.startswith("Judge these supplied items"))
+items = json.loads(lines[start + 1])["items"]
+reply = {"items": [{"pmid": it["pmid"], "decision": "uncertain", "reason": "fake",
+                    "criteria": {k: "unclear" for k in batch["criteria"]}} for it in items]}
+if os.environ.get("FAKE_OMIT_UNRESOLVED") != "1":
+    reply["unresolved"] = []
+text = json.dumps(reply)
+if os.environ.get("FAKE_FENCE") == "1":
+    text = "```json\n" + text + "\n```"
+model = args[args.index("-m") + 1]
+tool_calls = 1 if os.environ.get("FAKE_TOOL") == "1" else 0
+tool_tokens = 12 if os.environ.get("FAKE_TOOL_TOKENS") == "1" else 0
+out = {
+    "response": text,
+    "stats": {
+        "models": {
+            model: {
+                "api": {"totalRequests": 1, "totalErrors": 0, "totalLatencyMs": 120},
+                "tokens": {"prompt": 10, "candidates": 25, "cached": 100, "thoughts": 15, "tool": tool_tokens, "total": 150},
+            }
+        },
+        "tools": {"totalCalls": tool_calls, "totalSuccess": tool_calls, "totalFail": 0, "totalDurationMs": 0},
+    },
+}
+print(json.dumps(out))
+'''
+
+
+def gemini_workspace(tmp_path):
+    """A workspace without .claude/agents, using a fake gemini CLI."""
+    ws, rv, _ = workspace(tmp_path)
+    shutil.rmtree(ws / ".claude")
+    fake = tmp_path / "fake_gemini.py"
+    fake.write_text(FAKE_GEMINI)
+    return ws, rv, fake
+
+
+def test_the_gemini_harness_judges_with_one_tool_free_turn(tmp_path, capsys, monkeypatch):
+    ws, rv, fake = gemini_workspace(tmp_path)
+    monkeypatch.chdir(ws)
+    code = run_stage.main([str(rv), "--stage", "abstract", "--model", "gemini-3-flash", "--size", "2",
+                           "--harness", "gemini", "--cli", f"{sys.executable} {fake}"])
+    summary = json.loads(capsys.readouterr().out)
+    assert code == 0 and summary["done"] and summary["accepted"] == 3 and not summary["judge_failures"]
+    assert summary["agent"] == "gemini-cli/gemini-3-flash/effort-low/single-response-v3"
+    assert summary["usage"]["attempts"] == 2
+    assert summary["usage"]["input_tokens"] == 20 and summary["usage"]["output_tokens"] == 50
+    assert summary["usage"]["cached_input_tokens"] == 200 and summary["usage"]["thoughts_tokens"] == 30
+    assert summary["usage"]["attempts_with_unknown_usage"] == 0
+    for call in (json.loads(line) for line in open(f"{fake}.calls")):
+        argv = call["argv"]
+        assert "-p" in argv and argv[argv.index("-m") + 1] == "gemini-3-flash"
+        assert argv[argv.index("--output-format") + 1] == "json"
+        assert argv[argv.index("-e") + 1] == "none"
+        assert call["batch_judge"] == "1"
+        system_path = Path(call["system_md"])
+        assert Path(call["cwd"]) == system_path.parent
+        assert "## Scientific skill: screen-studies" in system_path.read_text()
+        assert "## Scientific skill: screen-studies" not in call["prompt"]
+        settings = json.loads(Path(call["settings_path"]).read_text())
+        assert settings["tools"] == {"core": []}
+        assert settings["mcp"] == {"allowed": []}
+        assert settings["hooksConfig"] == {"enabled": False}
+        assert settings["model"] == {"maxSessionTurns": 1}
+        override = settings["modelConfigs"]["customOverrides"][0]
+        assert override["match"] == {"model": "gemini-3-flash"}
+        assert override["modelConfig"]["generateContentConfig"]["thinkingConfig"] == {"thinkingLevel": "LOW"}
+    decisions = [json.loads(line) for line in open(rv / "decisions" / "abstract.jsonl")]
+    assert {d["agent"] for d in decisions} == {"gemini-cli/gemini-3-flash/effort-low/single-response-v3"}
+    assert (rv / "work" / "abstract" / "gemini_runner" / "state.json").exists()
+
+
+def test_gemini_2_5_thinking_budget_and_fenced_reply_without_unresolved(tmp_path, capsys, monkeypatch):
+    ws, rv, fake = gemini_workspace(tmp_path)
+    monkeypatch.chdir(ws)
+    monkeypatch.setenv("FAKE_FENCE", "1")
+    monkeypatch.setenv("FAKE_OMIT_UNRESOLVED", "1")
+    code = run_stage.main([str(rv), "--stage", "abstract", "--model", "gemini-2.5-flash", "--size", "3",
+                           "--harness", "gemini", "--cli", f"{sys.executable} {fake}"])
+    summary = json.loads(capsys.readouterr().out)
+    assert code == 0 and summary["done"] and summary["accepted"] == 3
+    call = json.loads(open(f"{fake}.calls").readline())
+    settings = json.loads(Path(call["settings_path"]).read_text())
+    override = settings["modelConfigs"]["customOverrides"][0]
+    assert override["modelConfig"]["generateContentConfig"]["thinkingConfig"] == {"thinkingBudget": 1024}
+
+
+def test_a_gemini_judge_that_uses_a_tool_saves_nothing(tmp_path, capsys, monkeypatch):
+    for env_key in ("FAKE_TOOL", "FAKE_TOOL_TOKENS"):
+        sub = tmp_path / env_key
+        sub.mkdir()
+        ws, rv, fake = gemini_workspace(sub)
+        monkeypatch.chdir(ws)
+        monkeypatch.delenv("FAKE_TOOL", raising=False)
+        monkeypatch.delenv("FAKE_TOOL_TOKENS", raising=False)
+        monkeypatch.setenv(env_key, "1")
+        code = run_stage.main([str(rv), "--stage", "abstract", "--model", "gemini-3-flash", "--size", "3",
+                               "--rounds", "1", "--harness", "gemini", "--cli", f"{sys.executable} {fake}"])
+        summary = json.loads(capsys.readouterr().out)
+        assert code == 3 and summary["accepted"] == 0 and summary["pending"] == 3
+        assert "judge used a tool" in summary["judge_failures"][0]["error"]
+        assert not (rv / "decisions" / "abstract.jsonl").exists() or not (rv / "decisions" / "abstract.jsonl").read_text()
+
+
+def test_gemini_provider_blocked_refunds_attempt_and_exits_5(tmp_path, capsys, monkeypatch):
+    for env_key in ("FAKE_QUOTA", "FAKE_QUOTA_JSON"):
+        sub = tmp_path / env_key
+        sub.mkdir()
+        ws, rv, fake = gemini_workspace(sub)
+        monkeypatch.chdir(ws)
+        monkeypatch.delenv("FAKE_QUOTA", raising=False)
+        monkeypatch.delenv("FAKE_QUOTA_JSON", raising=False)
+        monkeypatch.setenv(env_key, "1")
+        code = run_stage.main([str(rv), "--stage", "abstract", "--model", "gemini-3-flash", "--size", "3",
+                               "--harness", "gemini", "--cli", f"{sys.executable} {fake}"])
+        summary = json.loads(capsys.readouterr().out)
+        assert code == 5 and summary["provider_blocked"] and summary["usage_limited"]
+        assert summary["accepted"] == 0 and summary["pending"] == 3
+        state = json.loads((rv / "work" / "abstract" / "gemini_runner" / "state.json").read_text())
+        assert all(v == 0 for v in state["attempts"].values())
+
+
+def test_gemini_registered_in_review_yaml_and_requires_model_otherwise(tmp_path, capsys, monkeypatch):
+    ws, rv, fake = gemini_workspace(tmp_path)
+    monkeypatch.chdir(ws)
+    try:
+        run_stage.main([str(rv), "--stage", "abstract", "--harness", "gemini", "--cli", f"{sys.executable} {fake}"])
+    except SystemExit as exc:
+        assert exc.code == 2
+    else:
+        raise AssertionError("gemini ran without --model or review.yaml judges.model")
+
+    ws2 = tmp_path / "ws2"
+    rv2 = ws2 / "review"
+    (rv2 / "search").mkdir(parents=True)
+    (rv2 / "review.yaml").write_text(
+        "objective: t\njudges:\n  harness: gemini\n  model: gemini-3-flash\n"
+        "search: {query: q}\nscreening:\n  abstract: {inclusion: [H]}\n  fulltext: {inclusion: [W]}\n"
+    )
+    recs = pubmed.parse_pubmed_xml((FIX / "pubmed_efetch.xml").read_bytes())
+    (rv2 / "search" / "records.jsonl").write_text("".join(json.dumps(r) + "\n" for r in recs))
+    register(rv2)
+    monkeypatch.chdir(ws2)
+    code = run_stage.main([str(rv2), "--stage", "abstract", "--size", "3", "--cli", f"{sys.executable} {fake}"])
+    summary = json.loads(capsys.readouterr().out)
+    assert code == 0 and summary["done"] and summary["accepted"] == 3
+    assert summary["agent"] == "gemini-cli/gemini-3-flash/effort-low/single-response-v3"
+
+
+def test_ledger_check_gemini_harness(tmp_path, monkeypatch):
+    rv_dir = tmp_path / "review"
+    rv_dir.mkdir()
+    (rv_dir / "review.yaml").write_text(
+        "objective: t\njudges:\n  harness: gemini\n  model: gemini-3-flash\n"
+        "search: {query: q}\nscreening:\n  abstract: {inclusion: [H]}\n  fulltext: {inclusion: [W]}\n"
+    )
+    rv = ledger.Review(rv_dir)
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: fake_home))
+    for var in ("GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_APPLICATION_CREDENTIALS"):
+        monkeypatch.delenv(var, raising=False)
+
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    rep = ledger.cmd_check(rv, harness="gemini")
+    cli_check = next(c for c in rep["checks"] if c["check"] == "judge_cli")
+    assert not cli_check["ok"] and "`gemini` is not on PATH" in cli_check["detail"]
+
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/gemini" if name == "gemini" else None)
+    rep = ledger.cmd_check(rv, harness="gemini")
+    cli_check = next(c for c in rep["checks"] if c["check"] == "judge_cli")
+    assert not cli_check["ok"] and "not appear to be logged in" in cli_check["detail"]
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    rep = ledger.cmd_check(rv, harness="gemini")
+    assert next(c for c in rep["checks"] if c["check"] == "judge_cli")["ok"]
+    monkeypatch.delenv("GEMINI_API_KEY")
+
+    (fake_home / ".gemini").mkdir()
+    (fake_home / ".gemini" / "oauth_creds.json").write_text("{}")
+    rep = ledger.cmd_check(rv, harness="gemini")
+    assert next(c for c in rep["checks"] if c["check"] == "judge_cli")["ok"]
+    (fake_home / ".gemini" / "oauth_creds.json").unlink()
+
+    (fake_home / ".gemini" / "settings.json").write_text(
+        json.dumps({"security": {"auth": {"selectedType": "oauth-personal"}}})
+    )
+    rep = ledger.cmd_check(rv, harness="gemini")
+    assert next(c for c in rep["checks"] if c["check"] == "judge_cli")["ok"]

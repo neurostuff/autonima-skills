@@ -529,7 +529,7 @@ class Snapshot:
         work = rv.work_dir("abstract")
         attempts: Dict[str, int] = {}
         max_attempts = 3
-        for runner in ("claude_runner", "codex_runner"):
+        for runner in ("claude_runner", "codex_runner", "gemini_runner"):
             path = work / runner / "state.json"
             if not path.exists():
                 continue

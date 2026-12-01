@@ -1,14 +1,14 @@
 # autonima-skills
 
 Run a coordinate-based neuroimaging meta-analysis as a systematic review, from a
-PubMed query to NiMARE maps, inside the coding agent you already use (Claude Code or
-Codex). The agent's own judge sessions make every judgment:
+PubMed query to NiMARE maps, inside the coding agent you already use (Claude Code,
+Codex, or Gemini CLI). The agent's own judge sessions make every judgment:
 - abstract screening;
 - full-text screening;
 - splitting coordinate tables into analyses;
 - selecting analyses for each target.
 
-No LLM client and no API key: judges run on your Claude or Codex subscription. Small
+No LLM client and no API key: judges run on your Claude, Codex, or Gemini CLI login. Small
 standard-library scripts do the bookkeeping that an agent should not do from memory:
 - searching PubMed completely;
 - normalizing full texts;
@@ -32,7 +32,7 @@ autonima-skills/install.sh .
 ```
 
 `install.sh` does five things:
-- **Skills:** links them into `.claude/skills` (Claude Code) and `.agents/skills` (Codex).
+- **Skills:** links them into `.claude/skills` (Claude Code) and `.agents/skills` (Codex and Gemini CLI).
 - **Agent definitions:** copies them into `.claude/agents`.
 - **Python environment:** builds `.venv` in the workspace from the package's `uv.lock`,
   so every review runs on the tested versions: PyYAML, NiMARE 0.21.0 and the Elsevier
@@ -47,8 +47,8 @@ autonima-skills/install.sh .
   `ledger.py status` compares against it and names any skill, script or judge setting
   edited since.
 
-The judges run as `claude -p` (or `codex exec`) sessions with that CLI's own login.
-Check it with `claude auth status`. Before a review starts, `ledger.py check REVIEW`
+The judges run as `claude -p`, `codex exec`, or `gemini -p` sessions with that CLI's own login.
+Check it with `claude auth status`, `codex login status`, or `gemini` (Google sign-in). Before a review starts, `ledger.py check REVIEW`
 confirms everything the review will need: the packages, and the judge CLI and its login.
 
 **Network:** outbound access to `eutils.ncbi.nlm.nih.gov` for search and PMC, and to
@@ -108,16 +108,16 @@ a reason:
 Every version is kept, and the results carry the whole record.
 
 Every judged stage runs through `skills/cbma-review/scripts/run_stage.py`:
-- **One judge per batch:** a fresh, tool-free session of your harness's CLI, `claude -p`
-  or `codex exec`.
+- **One judge per batch:** a fresh, tool-free session of your harness's CLI (`claude -p`,
+  `codex exec`, or `gemini -p`).
 - **Inline inputs:** the stage skill and the batch's complete inputs go in, and one
   JSON response comes back.
 - **Then the ledger:** it validates the response and records accepted decisions.
 - **Retries:** rejected items stay pending and are retried.
 
 In Claude Code, a `cbma-stage-runner` subagent runs each stage and returns a short
-report, so the main session stays small. In Codex, the orchestrator runs the script
-with `--harness codex`.
+report, so the main session stays small. In Codex or Gemini CLI, the orchestrator runs
+the script with `--harness codex` or `--harness gemini`.
 
 | Skill | Role |
 |---|---|
@@ -175,7 +175,7 @@ The tests run offline against fixtures and fake judge CLIs. They cover:
 - PubMed parsing, date-window splitting and retries;
 - JATS and HTML normalization;
 - point verification;
-- the stage runner on both harnesses;
+- the stage runner on all supported harnesses (Claude Code, Codex, and Gemini CLI);
 - the package lock;
 - one review through every stage.
 

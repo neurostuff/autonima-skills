@@ -9,7 +9,7 @@ objective: >                    # REQUIRED. What the meta-analysis is for; shown
   that report whole-brain activation coordinates for patients versus controls.
 
 judges:                         # optional, recommended: locked in protocol and enforced by run_stage.py
-  harness: claude               # claude | codex
+  harness: claude               # claude | codex | gemini
   model: claude-sonnet-5-5      # judge model id for every stage
 
 search:

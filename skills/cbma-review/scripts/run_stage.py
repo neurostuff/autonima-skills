@@ -1,12 +1,12 @@
 """Run one judged stage mechanically: batches, one headless judge per batch, ingest, retries.
 
     python run_stage.py REVIEW --stage fulltext --model claude-sonnet-5-5 \\
-        [--harness claude|codex] [--size 2] [--limit N] [--parallel 8] [--time-budget 540]
+        [--harness claude|codex|gemini] [--size 2] [--limit N] [--parallel 8] [--time-budget 540]
 
-Each batch is judged by a fresh tool-free session of the harness's CLI: `claude -p`, or
-`codex exec` with `--harness codex`. Python supplies the scientific skills and complete
-stage inputs; the model returns one JSON response, which Python saves in the ledger's
-output format for unchanged validation.
+Each batch is judged by a fresh tool-free session of the harness's CLI: `claude -p`,
+`codex exec` with `--harness codex`, or `gemini -p` with `--harness gemini`. Python supplies
+the scientific skills and complete stage inputs; the model returns one JSON response, which
+Python saves in the ledger's output format for unchanged validation.
 
 Each judge's reasoning effort is the `effort:` line of its agent definition, read from the
 workspace's `.claude/agents/` (beside the review folder) when it has one, and otherwise
@@ -68,7 +68,7 @@ SIZE = {"abstract": 25, "fulltext": 2, "extraction": 1, "selection": 1}
 # (scaled down for small test budgets). Prevents doomed launches that waste tokens and attempts.
 MIN_LAUNCH_MARGIN = {"abstract": 25, "fulltext": 45, "extraction": 45, "selection": 45}
 # The CLI each harness runs, and the name its decisions are recorded under.
-HARNESS = {"claude": "claude-code", "codex": "codex-cli"}
+HARNESS = {"claude": "claude-code", "codex": "codex-cli", "gemini": "gemini-cli"}
 
 
 def judge_thinking_budget(agents_dir: Path, model: str, stage: str) -> Optional[int]:
@@ -98,8 +98,11 @@ def judge_one(batch: Path, stage: str, args, skills: Path, timeout=None) -> dict
         if args.harness == "claude":
             recovery = single_response.claude(prepared, shlex.split(args.cli), args.model, effort, timeout,
                 getattr(args, "max_thinking_tokens", None), directory=directory)
-        else:
+        elif args.harness == "codex":
             recovery = single_response.codex(prepared, shlex.split(args.cli), args.model, effort, timeout,
+                directory=directory)
+        else:
+            recovery = single_response.gemini(prepared, shlex.split(args.cli), args.model, effort, timeout,
                 directory=directory)
         ok, err = True, None
     except subprocess.TimeoutExpired:
@@ -204,7 +207,7 @@ def main(argv=None) -> int:
     ap.add_argument("review_dir", type=Path)
     ap.add_argument("--stage", choices=list(JUDGE), required=True)
     ap.add_argument("--model", help="the judges' model id, recorded with every decision (default: review.yaml "
-                                    f"judges.model, or {DEFAULT_CLAUDE_JUDGE} for claude; required for codex)")
+                                    f"judges.model, or {DEFAULT_CLAUDE_JUDGE} for claude; required for codex and gemini)")
     ap.add_argument("--size", type=int)
     ap.add_argument("--limit", type=int, help="batch at most this many items in the first round (pilots)")
     ap.add_argument("--random", action="store_true",
@@ -220,7 +223,7 @@ def main(argv=None) -> int:
     ap.add_argument("--judge-timeout", type=int, default=900)
     ap.add_argument("--harness", choices=list(HARNESS), default=None,
                     help="which CLI judges the batches (default: review.yaml judges.harness, else claude)")
-    ap.add_argument("--cli", help="the harness's CLI command (default: claude or codex; a wrapper that "
+    ap.add_argument("--cli", help="the harness's CLI command (default: claude, codex, or gemini; a wrapper that "
                                   "forwards its arguments works, and tests pass a fake)")
     args = ap.parse_args(argv)
     if os.environ.get("CBMA_BATCH_JUDGE") == "1":
@@ -250,7 +253,7 @@ def main(argv=None) -> int:
     args.model = args.model or reg_model
     if not args.model:
         if args.harness != "claude":
-            ap.error("--model is required with --harness codex (or set judges.model in review.yaml)")
+            ap.error(f"--model is required with --harness {args.harness} (or set judges.model in review.yaml)")
         args.model = DEFAULT_CLAUDE_JUDGE
     args.cli = args.cli or args.harness
     # The workspace's own settings (walking up from the review folder), wherever the runner is started from.
