@@ -586,3 +586,45 @@ def test_toml_string_handles_emojis_and_control_chars():
     parsed = tomllib.loads(f"developer_instructions = {encoded}")
     assert parsed["developer_instructions"] == sample
 
+
+
+def test_combined_mode_selection_hash_ignores_the_focused_selection_view(tmp_path, monkeypatch):
+    """Combined judges read the full-text view, so the focused selection view (and its version)
+    must not enter their selection input hash; the standalone stage still hashes it."""
+    def review(combined: bool) -> Path:
+        rv_dir = tmp_path / ("combined" if combined else "standalone")
+        rv_dir.mkdir()
+        (rv_dir / "records").mkdir()
+        fulltext = "{inclusion: [Adults], select_analyses: true}" if combined else "{inclusion: [Adults]}"
+        (rv_dir / "review.yaml").write_text(f"""
+objective: test
+search: {{query: q}}
+screening:
+  abstract: {{inclusion: [Human]}}
+  fulltext: {fulltext}
+extraction: {{records: records}}
+selection:
+  targets:
+    - {{name: t1, inclusion: [A > B]}}
+""")
+        d = rv_dir / "docs" / "111"
+        (d / "tables").mkdir(parents=True)
+        (d / "text.md").write_text("# Paper\n\n## Methods\nA > B.\n\n## Results\nPeaks.\n")
+        (d / "meta.json").write_text(json.dumps({"text_sha256": "abc", "source": "pmc", "complete": True}))
+        (rv_dir / "analyses").mkdir()
+        (rv_dir / "analyses" / "111.json").write_text(json.dumps({"pmid": "111", "tables": [], "analyses": [
+            {"analysis_id": "111-a1", "table_id": "record", "name": "A > B", "n_points": 1, "points": []}]}))
+        return rv_dir
+
+    combined, standalone = ledger.Review(review(True)), ledger.Review(review(False))
+    assert combined.combined and not standalone.combined
+    analyses_only = ledger.sha((combined.root / "analyses" / "111.json").read_bytes())
+    before = (combined.input_hash("selection", "111"), standalone.input_hash("selection", "111"))
+    assert before[0] == analyses_only and before[1] != analyses_only
+    monkeypatch.setattr(ledger.trim, "SELECTION_TEXT_VERSION", "99")
+    assert combined.input_hash("selection", "111") == before[0]          # a new selection view re-opens nothing
+    assert standalone.input_hash("selection", "111") != before[1]        # the standalone stage still follows it
+    # The combined batch builder takes only the analyses and writes no selection view.
+    item = ledger._selection_item(combined, "111", pending_only=False, with_view=False)
+    assert [a["analysis_id"] for a in item["analyses"]] == ["111-a1"]
+    assert not (combined.root / "docs" / "111" / "text.selection.md").exists()

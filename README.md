@@ -132,7 +132,7 @@ with `--harness codex`.
 | [`cbma-selector`](agents/cbma-selector.md) | selection judges | medium |
 
 Every decision records the harness, model, effort and transport that made it, for
-example `claude-code/claude-sonnet-5-5/effort-low/single-response-v2`.
+example `claude-code/claude-sonnet-5-5/effort-low/single-response-v3`.
 
 ## What the scripts enforce
 

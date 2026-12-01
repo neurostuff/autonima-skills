@@ -123,7 +123,9 @@ over 1,802 documents from five reviews).
   abstract, full Methods, full Results, and table captions/footers/headers, omitting
   Introduction and Discussion; set `selection.text: full` for full text), recording
   `text_view` and `selection_text_version` on every decision and hashing both into the
-  selection input hash.
+  selection input hash. In combined mode (`screening.fulltext.select_analyses: true`) the
+  judge reads the full-text view instead, so `selection.text` has no effect there and is not
+  part of the selection hash.
 - **Preview:** `python scripts/trim.py REVIEW` reports how much each source would be cut;
   `--pmid PMID` prints one document's trimmed view.
 

@@ -420,7 +420,9 @@ class Review:
             if not path.exists():
                 return None
             analyses_hash = sha(path.read_bytes())
-            if self.selection_view == "focused":
+            # Combined judges read the full-text view, whose hash the full-text decision already
+            # carries; the focused selection view is for the standalone selection stage only.
+            if self.selection_view == "focused" and not self.combined:
                 doc_dir = self.doc_dir(pmid)
                 meta_path = doc_dir / "meta.json"
                 text_path = doc_dir / "text.md"
@@ -575,13 +577,13 @@ def _extraction_item(rv: Review, pmid: str) -> dict:
 
 
 def _selection_item(rv: Review, pmid: str, pending_only: bool = True,
-                    existing_selection: Optional[Dict[tuple, dict]] = None) -> dict:
+                    existing_selection: Optional[Dict[tuple, dict]] = None, with_view: bool = True) -> dict:
     a = rv.analyses(pmid)
     r = rv.records.get(pmid, {})
     d = rv.doc_dir(pmid)
     text_file = d / "text.md"
     view_fields: Dict[str, Any] = {}
-    if rv.selection_view == "focused" and text_file.exists():
+    if with_view and rv.selection_view == "focused" and text_file.exists():
         sel_path, info = trim.write_selection_text(d)
         text_file = sel_path
         view_fields = {"full_text_file": str(d / "text.md"), "text_view": info["view"],
@@ -803,7 +805,8 @@ def cmd_batches(rv: Review, stage: str, size: int, limit: Optional[int], discard
         if combined:
             sel = rv.criteria["selection"]
             for item, p in zip(batch["items"], chunk):
-                item["analyses"] = _selection_item(rv, p, pending_only=False)["analyses"]
+                # Only the analyses: the combined judge reads the full-text view, not the selection view.
+                item["analyses"] = _selection_item(rv, p, pending_only=False, with_view=False)["analyses"]
             batch["selection_criteria"] = sel["criteria"]
             batch["selection_instructions"] = sel["payload"].get("instructions")
             batch["targets"] = sel["payload"]["targets"]
