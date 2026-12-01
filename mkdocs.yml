@@ -53,6 +53,9 @@ markdown_extensions:
   - pymdownx.inlinehilite
   - pymdownx.superfences
   - pymdownx.details
+  - pymdownx.tabbed:
+      alternate_style: true
+  - md_in_html
 
 validation:
   nav:
@@ -67,6 +70,7 @@ validation:
 nav:
   - Home: README.md
   - Quick start: quickstart.md
+  - Choosing a mode: modes.md
   - How it works: how-it-works.md
   - User guide:
       - Planning a review: guide/planning.md
@@ -83,6 +87,7 @@ nav:
       - Troubleshooting: reference/troubleshooting.md
   - Examples:
       - examples/index.md
-      - Working memory in schizophrenia: examples/wm-schizophrenia/index.md
+      - Emotion regulation: examples/emotion-regulation/index.md
+      - Gray matter in PTSD: examples/ptsd-vbm/index.md
       - Motor imagery: examples/motor-imagery/index.md
       - Experimental heat pain: examples/heat-pain/index.md

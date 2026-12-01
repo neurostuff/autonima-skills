@@ -26,7 +26,7 @@ The agent asks in up to three rounds, each asking only what your earlier answers
 | 2 | The scope and targets | — |
 | 3 | Where the articles come from (only if the judges read articles) | PMC, plus any folders of papers you have |
 
-**Choosing the route.**
+**Choosing the mode.** [Choosing a mode](../modes.md) compares the four on the benchmark.
 - **NeuroStore** returns fewer records than PubMed, and its coordinates need no extraction.
   It only finds studies NeuroStore indexes: on the benchmark's queries, it recalled 0.71 of
   the experts' studies against PubMed's 0.85.
@@ -49,7 +49,7 @@ Everything else goes into the draft as a default, shown as one list you can chan
 single reply:
 - **publication years:** all, unless you named a range. A cutoff matters mainly when
   reproducing a published review;
-- **the coordinate source:** NeuroStore's analyses, on the NeuroStore route;
+- **the coordinate source:** NeuroStore's analyses, when NeuroStore finds the studies;
 - **what the judges read,** and for records, that studies without one are unavailable
   unless PMC is listed after NeuroStore;
 - **full-text search:** off, with the number of records it would add;
@@ -102,14 +102,14 @@ The [examples](../../examples/) show full sets of criteria and targets.
 
 ## The search
 
-**On the NeuroStore route, the query carries only the topic's terms:** no fMRI, PET or
+**When NeuroStore finds the studies, the query carries only the topic's terms:** no fMRI, PET or
 MRI clause. NeuroStore indexes neuroimaging studies only, and its coordinate filter already
 requires coordinates. An imaging clause mostly drops studies whose abstract names the
 method differently, or not at all. `ledger.py check` warns about imaging terms in a
 NeuroStore query.
 
 **A PubMed query keeps its imaging clause**, and uses PubMed syntax (`[tiab]`, `[mh]`,
-truncation with `*`). On the NeuroStore route, a PubMed-syntax query is translated, and
+truncation with `*`). For NeuroStore, a PubMed-syntax query is translated, and
 what NeuroStore cannot express is reported, never silently dropped. See
 [NeuroStore search](neurostore.md#search).
 

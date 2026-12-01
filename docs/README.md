@@ -1,16 +1,53 @@
 # autonima-skills
 
 Run a coordinate-based neuroimaging meta-analysis as a systematic review, inside the coding
-agent you already use: Claude Code, Codex, or Gemini CLI.
-- **The agent plans with you:** it plans the review, finds the studies in NeuroStore or
-  PubMed, and runs every stage.
-- **Judges decide:** fresh sessions of your agent's own CLI, running on your subscription,
-  screen the studies and select their analyses.
-- **Scripts keep the record:** every decision is validated and recorded under criteria you
-  registered first.
-- **You get maps:** one NiMARE map per target, and a results page to share.
+agent you already use: Claude Code, Codex, or Gemini CLI. You describe the question in a
+sentence. The agent plans the review with you, judges screen the studies and select their
+analyses, and you get one NiMARE map per target, with a page to check every decision.
 
-New here? Start with the [quick start](quickstart.md), then [how it works](how-it-works.md).
+![The results page of an emotion regulation review](assets/results-report.png)
+
+*The results page of a real review of emotion regulation, planned by a user new to the
+package. 1,847 records found, 153 studies included. Its down-regulation map correlates r = 0.91
+with an expert meta-analysis's map ([the example](../examples/emotion-regulation/)).*
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/neurostuff/autonima-skills/main/install.sh | bash -s -- ~/reviews
+```
+
+Then start your agent in `~/reviews` and ask for a review. The **[quick start](quickstart.md)**
+takes you through it.
+
+- **No API key.** Judges are sessions of your agent's own CLI, so they run under your
+  subscription. Long reviews can reach its usage limits; a run then stops cleanly and
+  resumes.
+- **Checked, not trusted.** Criteria are registered before anything is judged. Every
+  decision is validated and recorded with its evidence, and only you can amend the protocol.
+- **Reviewed by you.** A local review page shows each decision beside what the judge read,
+  borderline ones first.
+
+## Choosing a mode
+
+| | **NeuroStore records** (default) | NeuroStore with full text | PubMed with NeuroStore's coordinates | PubMed with judged extraction |
+|---|---|---|---|---|
+| Studies found in | NeuroStore | NeuroStore | PubMed | PubMed |
+| Judges read | NeuroStore's record of each study | each article | each article | each article |
+| Coordinates from | NeuroStore | NeuroStore | NeuroStore, then judges | judges |
+| You need the articles | no | yes | yes | yes |
+| Use of your plan | lowest | moderate | higher | highest |
+
+Across modes, maps match the experts' about equally well. The modes differ in recall, and in
+how much is fetched and read. **[Choosing a mode](modes.md)** has the benchmark numbers and
+when to pick each.
+
+## Where to go
+
+| | |
+|---|---|
+| [Quick start](quickstart.md) | install, a first review, and what each step shows you |
+| [Choosing a mode](modes.md) | the four modes, compared on the benchmark |
+| [How it works](how-it-works.md) | the stages, the judges, the ledger and the protocol |
+| [Examples](../examples/) | two benchmarked reviews (emotion regulation; gray matter in PTSD) and two for the other modes |
 
 ## User guide
 
@@ -35,14 +72,10 @@ What to do, and what to expect, at each point of a review.
 | [Harnesses and judges](reference/harnesses.md) | Claude Code, Codex and Gemini CLI; models, efforts, batch sizes; what is recorded |
 | [Troubleshooting](reference/troubleshooting.md) | error messages and exit codes, and what to do about each |
 
-## Examples
-
-[`examples/`](../examples/) has three complete reviews, one per route.
-
 ## The skills themselves
 
-The agent reads the skills, not these pages; the skills are the authority on what it
-does. They are written for an agent but readable:
+The agent reads the skills, not these pages. The skills are the authority on what it does,
+and they are written for an agent but readable:
 - [`cbma-review`](../skills/cbma-review/SKILL.md), the orchestrator;
 - the [`review.yaml` specification](../skills/cbma-review/references/review-spec.md);
 - [`neurostore`](../skills/neurostore/SKILL.md) and

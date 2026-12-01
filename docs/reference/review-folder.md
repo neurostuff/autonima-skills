@@ -10,12 +10,12 @@ REVIEW/
   search/
     records.jsonl             one PubMed record per candidate
     search_log.json           what was asked, what was reported, what came back
-    neurostore_pmids.txt      NeuroStore's candidates (NeuroStore route)
+    neurostore_pmids.txt      NeuroStore's candidates (NeuroStore modes)
     neurostore_search_log.json
     known_check.json          where your known studies are (check_known.py)
   neurostore/
     analyses.json             NeuroStore's analyses, frozen when first fetched
-    features.json             NeuroStore's extracted features, frozen (records route)
+    features.json             NeuroStore's extracted features, frozen (records mode)
     records/<pmid>.md         each study's record, as the judges read it
     records/<pmid>.analyses.json
     text_records.json         which studies have a record, and why the others have none

@@ -19,8 +19,8 @@ Paths below are relative to `autonima-skills/skills/`.
 | Step | Command |
 |---|---|
 | check and number the criteria | `ledger.py init`, `ledger.py check` |
-| search (NeuroStore route) | `neurostore.py search`, then `pubmed_search.py` |
-| search (PubMed route) | `pubmed_search.py` |
+| search (NeuroStore modes) | `neurostore.py search`, then `pubmed_search.py` |
+| search (PubMed modes) | `pubmed_search.py` |
 | known studies | `check_known.py` |
 | register | `ledger.py register` |
 | abstract screening | `run_stage.py --stage abstract` |
@@ -166,7 +166,7 @@ per source, or one document's trimmed text.
 `pubmed_search.py REVIEW [--query Q] [--pmids-file FILE] [--date-from YYYY/MM/DD] [--date-to YYYY/MM/DD] [--email ADDRESS]`
 - **Records:** it writes `search/records.jsonl` and `search/search_log.json`, reading
   `search:` from `review.yaml` unless the options are given.
-- **NeuroStore route:** it fetches the records of NeuroStore's candidates.
+- **NeuroStore modes:** it fetches the records of NeuroStore's candidates.
 - **Complete or nothing:** it splits large result sets into date windows, and fails if the
   count retrieved differs from the count reported.
 

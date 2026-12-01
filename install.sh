@@ -2,6 +2,10 @@
 # Install autonima-skills into a workspace (the folder where you keep your reviews).
 #   ./install.sh [WORKSPACE] [--no-env]      (default: the current directory)
 #
+# Or in one line, without cloning first; it clones the package into WORKSPACE/autonima-skills:
+#   curl -fsSL https://raw.githubusercontent.com/neurostuff/autonima-skills/main/install.sh | bash -s -- ~/reviews
+#   (AUTONIMA_SKILLS_REPO and AUTONIMA_SKILLS_REF choose another repository or branch.)
+#
 # 1. Links the skills into .claude/skills (Claude Code) and .agents/skills (Codex and Gemini CLI).
 # 2. Copies the agent definitions into .claude/agents.
 # 3. Builds WORKSPACE/.venv from the package's uv.lock (uv if installed, else python3 -m venv
@@ -12,7 +16,8 @@
 #    skills and agent definitions (they are links into this package).
 # 5. Records every installed file, and the interpreter, in .autonima-skills.lock.
 set -euo pipefail
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+src="${BASH_SOURCE[0]:-}"
+here="$( { [ -n "$src" ] && [ -f "$src" ] && cd "$(dirname "$src")" && pwd; } || true)"
 ws="." make_env=1
 for arg in "$@"; do
   case "$arg" in
@@ -20,7 +25,33 @@ for arg in "$@"; do
     *) ws="$arg" ;;
   esac
 done
+mkdir -p "$ws"
 ws="$(cd "$ws" && pwd)"
+
+# Run from a pipe (curl ... | bash) or copied out of the package: fetch the package into the
+# workspace first, then run its own install.sh. An existing clone is used as it is, never
+# updated behind a running review's back.
+if [ -z "$here" ] || [ ! -f "$here/skills/cbma-review/scripts/ledger.py" ]; then
+  repo="${AUTONIMA_SKILLS_REPO:-https://github.com/neurostuff/autonima-skills}"
+  clone="$ws/autonima-skills"
+  if [ -f "$clone/install.sh" ] && [ -f "$clone/skills/cbma-review/scripts/ledger.py" ]; then
+    echo "using the existing package in $clone (to update it: git -C \"$clone\" pull)"
+  else
+    command -v git >/dev/null 2>&1 || { echo "install.sh: git is needed to fetch the package" >&2; exit 1; }
+    git clone --quiet --depth 1 --branch "${AUTONIMA_SKILLS_REF:-main}" "$repo" "$clone"
+    echo "fetched the package into $clone"
+  fi
+  exec bash "$clone/install.sh" "$@"
+fi
+
+if [ "$make_env" = 1 ] && ! command -v uv >/dev/null 2>&1; then
+  if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))' 2>/dev/null; then
+    echo "install.sh: the scripts need Python 3.10 or later, and neither uv nor such a python3 was" >&2
+    echo "found. Install uv (https://docs.astral.sh/uv/), which fetches a suitable Python, and" >&2
+    echo "run this again." >&2
+    exit 1
+  fi
+fi
 
 for target in "$ws/.claude/skills" "$ws/.agents/skills"; do
   mkdir -p "$target"
@@ -78,3 +109,25 @@ PY
 "$py" "$here/skills/cbma-review/scripts/ledger.py" lock "$ws" >/dev/null
 echo "recorded the installed files in $ws/.autonima-skills.lock"
 echo "run the scripts with: $py"
+
+# What to do next: start a coding agent in the workspace. Judges run as sessions of the same
+# CLI, under its login, so name the ones found and how to check each one's login.
+found=()
+for cli in claude codex gemini; do
+  if command -v "$cli" >/dev/null 2>&1; then found+=("$cli"); fi
+done
+echo
+echo "Installed. Next:"
+if [ ${#found[@]} -eq 0 ]; then
+  echo "  No coding agent found. Install Claude Code, Codex or Gemini CLI, log in, then:"
+  found=(claude)
+fi
+echo "  cd \"$ws\" && ${found[0]}"
+echo "  and ask: Use the cbma-review skill to plan a meta-analysis of <your question> in ./my_review"
+for cli in "${found[@]}"; do
+  case "$cli" in
+    claude) echo "  (check the judges' login with: claude auth status)" ;;
+    codex) echo "  (check the judges' login with: codex login status)" ;;
+    gemini) echo "  (Gemini CLI: run gemini once to sign in)" ;;
+  esac
+done

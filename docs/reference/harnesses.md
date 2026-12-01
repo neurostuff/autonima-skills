@@ -19,11 +19,22 @@ credentials, if those are what you have set up.
 
 ## Installing
 
+In one line, into a new or existing workspace:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/neurostuff/autonima-skills/main/install.sh | bash -s -- WORKSPACE
+```
+
+Run this way, the script clones the package into `WORKSPACE/autonima-skills` and runs the
+clone's own `install.sh`. A clone already there is used as it is, never updated, so a
+running review keeps its version. `AUTONIMA_SKILLS_REPO` and `AUTONIMA_SKILLS_REF` choose
+another repository or branch. From a clone, the same script runs directly:
+
 ```bash
 autonima-skills/install.sh WORKSPACE [--no-env]
 ```
 
-It does five things:
+Either way it does five things, then names the next step and the agents it found:
 - **Skills:** links each skill into `WORKSPACE/.claude/skills` and `WORKSPACE/.agents/skills`.
   They are links, so updating the clone updates every workspace.
 - **Agents:** copies the stage runner and the four judge definitions into

@@ -1,8 +1,8 @@
-# Experimental heat pain (the PubMed route)
+# Experimental heat pain (PubMed with NeuroStore's coordinates)
 
 One map: the response to painful heat in healthy adults, against rest or non-painful warmth.
 
-**Route:** PubMed, with NeuroStore's coordinates where it has the study.
+**Mode:** PubMed, with NeuroStore's coordinates where it has the study.
 - **Search:** PubMed, the whole literature. The query keeps its imaging clause and can use
   MeSH (`humans[mh]`).
 - **Full text:** judges read each candidate's article, from PubMed Central.
@@ -10,7 +10,7 @@ One map: the response to painful heat in healthy adults, against rest or non-pai
   `extraction.neurostore.fallback: judged` has judges extract the others' coordinates from
   their tables. Every point they report must appear in its table row, or it is dropped.
 
-Choose this route when NeuroStore may not index the studies you need, such as recent
+Choose this mode when NeuroStore may not index the studies you need, such as recent
 papers, or when you want the search to be PubMed's.
 
 ## Start it

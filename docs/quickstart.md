@@ -1,170 +1,146 @@
 # Quick start
 
-This page takes you from nothing to a first set of maps. You type a few sentences and
-answer a few questions. The agent and its judges do the rest, and they show you their work
-at two points: a pilot, and the results.
+From an empty folder to brain maps: one command, one sentence, and a few questions. This
+page follows a real review of emotion regulation, so what you see below is what the agent
+showed its user.
 
-## What you need
-
-- **A coding agent, logged in:**
-  - [Claude Code](https://github.com/anthropics/claude-code) (check with `claude auth status`);
-  - or [Codex](https://github.com/openai/codex) (`codex login status`);
-  - or [Gemini CLI](https://github.com/google-gemini/gemini-cli) (run `gemini` once to sign in).
-
-  The judges are sessions of the same CLI, so they run on that login and its plan: there
-  is no API key to set up and nothing extra to pay for. They do count toward your plan's
-  usage limits (see [When you hit a usage limit](#when-you-hit-a-usage-limit)).
-- **Python 3.10 or later.** [uv](https://docs.astral.sh/uv/) is recommended; `install.sh`
-  falls back to `python3 -m venv` without it.
-- **Network access** to `neurostore.org`, and to `eutils.ncbi.nlm.nih.gov` for PubMed
-  records.
-- **A browser** on the same machine, for the review page and the results page.
+**You need:** a coding agent you're logged in to (Claude Code, Codex or Gemini CLI), git, and
+Python 3.10+ or [uv](https://docs.astral.sh/uv/). Judges run as sessions of your agent's CLI,
+under your subscription, so there is no API key and nothing extra to pay for.
 
 ## 1. Install
 
-Pick a folder for your reviews (the *workspace*), and install the package into it:
+One line. It creates `~/reviews`, fetches the package into it, builds a pinned Python
+environment, installs the skills for all three agents, and prints the next step:
 
 ```bash
-mkdir -p ~/reviews && cd ~/reviews
-git clone https://github.com/neurostuff/autonima-skills
-autonima-skills/install.sh .
+curl -fsSL https://raw.githubusercontent.com/neurostuff/autonima-skills/main/install.sh | bash -s -- ~/reviews
 ```
 
-`install.sh` does the following:
-- links the skills into `.claude/skills` and `.agents/skills`;
-- copies the judge definitions into `.claude/agents`;
-- builds a pinned Python environment in `.venv` (NiMARE 0.21.0 among others);
-- stops the agent from editing the installed skills;
-- records what it installed in `.autonima-skills.lock`.
+??? note "Rather read the script first?"
+    Clone the package and run the same script from the clone:
 
-Nothing goes into your system Python. Details are in
-[Harnesses](reference/harnesses.md#installing).
+    ```bash
+    mkdir -p ~/reviews && cd ~/reviews
+    git clone https://github.com/neurostuff/autonima-skills
+    autonima-skills/install.sh .
+    ```
+
+    Nothing is installed into your system Python. What `install.sh` does is listed in
+    [Harnesses](reference/harnesses.md#installing).
 
 ## 2. Ask for a review
 
-Start your agent in the workspace (`claude`, `codex` or `gemini`) and describe the review
-in a sentence, with a folder name for it:
+Start your agent in the folder:
 
-> Use the cbma-review skill to plan a meta-analysis of working memory in schizophrenia in ./wm_scz.
+=== "Claude Code"
 
-You don't need to know the pipeline. The agent asks what it needs, in up to three short
-rounds. With the recommended answers, a review takes two.
+    ```bash
+    cd ~/reviews && claude
+    ```
 
-**Round 1: where the studies come from, and the judges' model.**
-- **NeuroStore (recommended):** NeuroStore indexes neuroimaging studies with their
-  coordinates already extracted, so no judge has to read coordinate tables. It returns
-  fewer records than PubMed, at somewhat lower recall.
-- **PubMed:** the whole literature; judges read every candidate's full text.
-- **The judges' model:** Sonnet by default in Claude Code. A judge reads one batch and
-  answers in one response; a larger model mostly uses up your limits faster.
+=== "Codex"
 
-**Round 2: what the judges read, and the scope.**
-- **NeuroStore's records (recommended):** for each study, NeuroStore's record of its
-  analyses: the contrast, task, whole brain or region of interest, participants and
-  design. A judge reads it, decides whether the study is eligible, and picks its analyses
-  for each target, in one pass. No article is downloaded.
-- **Each article's full text,** when your criteria need what only the paper says.
-- **The targets:** the maps you want, for example "patients > controls" and
-  "controls > patients". The agent gives examples of contrasts each would include and a
-  near-miss it would not; correct those, it is the cheapest point to do so.
+    ```bash
+    cd ~/reviews && codex
+    ```
 
-A third round, about where articles come from, is asked only if the judges read full
-text. See [Full text](guide/full-text.md).
+=== "Gemini CLI"
 
-## 3. Check the draft
+    ```bash
+    cd ~/reviews && gemini
+    ```
 
-The agent writes `wm_scz/review.yaml` and shows its defaults as one short list you can
-change in a single reply. The list covers:
-- all publication years;
-- NeuroStore's coordinates;
-- what the judges read;
-- full-text search off, with the record count it would give;
-- MKDA density with FDR correction;
-- a pilot.
+and say what you want, in a sentence:
 
-It then searches and reports the count. Before anything is judged, it asks once whether
-you know studies that belong. Give it five to ten PMIDs from your own reading, if you have
-them. It checks that the search finds each one, proposes a query change for any it
-misses, and judges them first in the pilot.
-
-[examples/wm-schizophrenia/review.yaml](../examples/wm-schizophrenia/review.yaml) is
-roughly what this review's file looks like.
-
-## 4. Register the criteria
-
-The agent shows the numbered criteria (abstract `I1`, `E1`, ...; full text; each target)
-and, once you confirm, registers them as protocol v1. From the first judgment on, the
-agent cannot change them; only you can, as described in step 6. This is what makes the
-review a review: every decision is made under criteria fixed before it.
-
-## 5. Pilot
-
-The agent recommends a pilot, and runs it unless you decline. It judges a random sample
-through every stage, about 40 abstracts and 8 full records, then opens the **review
-page** in your browser:
-
-- **Each decision with its evidence:** the abstract, or the record, with the judge's
-  reasons beside each criterion.
-- **Your verdicts:** mark *Agree* or *Disagree*, name the criterion that was misapplied,
-  and note what it should say.
-- **Wrong parses:** flag a study whose analyses look wrong, as when two contrasts are
-  merged into one.
-- **Finish review** closes the page and hands your findings to the agent.
-
-The page runs on your machine only, and a verdict never changes a decision. More in
-[Pilot and review page](guide/pilot.md).
-
-## 6. Amend, if the pilot says so
-
-The agent turns your disagreements into proposed criteria edits, one per criterion, and
-shows which pilot decisions each would change. Because the pilot has judged items, an edit
-is an **amendment**. You run it yourself, in a terminal, with a reason:
-
-```bash
-.venv/bin/python autonima-skills/skills/cbma-review/scripts/ledger.py amend wm_scz --reason "Count n-back load effects as working memory"
+```text
+Use the cbma-review skill to plan a meta-analysis of emotion regulation in ./emotion_regulation
 ```
 
-It shows the difference and how many decisions it re-opens, and asks you to type to
-confirm. Only the pilot's affected decisions are judged again.
+## 3. Answer the questions
 
-## 7. Run it
+The agent asks only what it needs, in two short rounds, each a few clicks. These are the
+questions it asked in the emotion regulation review, with what its user chose:
 
-> Run the rest of the review end to end.
+| The agent asks | Recommended | The user chose |
+|---|---|---|
+| Where should the studies come from? | **NeuroStore**: its index already holds each study's coordinates | NeuroStore |
+| Which model should the judges use? | **claude-sonnet-5-5** (with Codex or Gemini CLI, you name one) | claude-sonnet-5-5 |
+| What should the judges read? | **NeuroStore's records**: each analysis's contrast, task, participants and design, instead of the article | NeuroStore's records |
+| Which contrasts should the meta-analysis target? | options with examples, and a near-miss each leaves out | three: down-regulation, up-regulation, maintain |
+| Should adjacent paradigms be in scope? | healthy adults only | pool clinical and healthy samples |
 
-The agent runs each remaining stage without stopping, unless a stage reports a problem
-it needs you for. In Claude Code, a stage-runner subagent runs each stage, so your
-conversation stays short. You can leave it running; if the session is interrupted, ask
-the agent to continue and it picks up from the ledger.
+**Then add anything in your own words.** This user typed: *"only fMRI studies. exclude roi or
+small volume correction at selection stage. exclude empathy or perspective-taking studies…
+exclude between group contrasts. for both up and down regulation, reappraisal has to be the
+strategy."* Each of those became a numbered criterion.
 
-### When you hit a usage limit
+Records are the default. The other modes (full text, PubMed) are compared in
+[Choosing a mode](modes.md).
 
-Judges use your plan's usage, so a large review can reach a session or weekly limit.
-When a provider refuses a call:
-- the stage runner stops dispatching and reports `usage_limited` (exit code 5);
-- nothing is lost: the refused items stay pending and their attempts are not counted.
+## 4. Check the search, then register
 
-When your limit resets, say "continue the review in ./wm_scz". To use less, keep Sonnet
-as the judges' model, keep the records route, and pilot before the full run.
+The agent drafts `emotion_regulation/review.yaml`, shows its defaults as one list (all
+years, MKDA density with FDR correction, a pilot), and runs the search. Then:
 
-## 8. Results
+- **It checks the search with you.** Here: *"2,359 candidates… most of the excess likely
+  comes from the bare up-regulat\* and down-regulat\* terms. Narrow the query?"* The user
+  said yes. Nothing had been judged, so the change was free.
+- **It asks whether you know studies that belong.** Paste a few PMIDs, or skip. It checks
+  the search finds each one, and the pilot judges them first.
+- **It shows the numbered criteria.** When you confirm, it registers them as the protocol.
+  From then on, only you can change them.
 
-At the end, the agent reports the PRISMA counts and shows the **results page**:
-- each target's map in a NiiVue viewer, with its significant clusters;
-- the studies and analyses behind each map;
-- the method: search, protocol version, judges and every criterion.
+## 5. Pilot, and check the judges
 
-In Claude it is published as a private artifact, which you can share when you choose.
-Everything is also on disk under `wm_scz/results/`, including the NiMADS studyset and
-NiMARE's maps. See [Results](guide/results.md).
+The agent judges a random sample, about 40 abstracts and 8 records, and opens the
+**review page** in your browser. Every decision is shown with what the judge read and
+the reason it gave. The borderline ones come first.
 
-The agent then offers the review page again, now for the complete run. It shows where
-studies were lost, what each map was built from, and a random sample of each group of
-decisions to audit.
+![A decision on the review page](assets/review-page-decision.png)
+
+- Press **A** to agree, or **D** to disagree and name the criterion that was misapplied.
+- Click **Finish review** when you've seen enough.
+
+This user read 74 decisions and agreed with all of them, so the criteria stood. When you
+disagree, the agent drafts the criteria edit, and you make it yourself with one command it
+gives you ([Pilot and review page](guide/pilot.md)).
+
+## 6. Run the rest
+
+```text
+Run the rest of the review end to end
+```
+
+The agent runs every stage and stops only if it needs you. Close the terminal whenever you
+like: everything is saved in the review folder. To pick up again, say
+*"continue the review in ./emotion_regulation"*.
+
+!!! note "Usage limits"
+    Judges count toward your plan's usage limits, like any session. When a limit is reached,
+    the run stops cleanly and loses nothing. Continue once it resets. This review paused
+    once.
+
+## 7. Your maps
+
+The agent shows the **results page**: each map in a brain viewer, its clusters, the studies
+behind it, and every criterion. In Claude it is a private artifact you can share. Everything
+is also in `emotion_regulation/results/`, including the NiMADS studyset and NiMARE's maps.
+
+![The results page](assets/results-report.png)
+
+This review found 1,847 records and included 153 studies. Its down-regulation map correlates
+r = 0.91 with the map of an expert meta-analysis of the same question
+([the details](../examples/emotion-regulation/)).
+
+Then the agent offers the review page again, for the complete run. It shows where studies
+were lost, on which criterion, and which maps rest on few studies.
+
+![The review page's overview of a complete run](assets/review-page-overview.png)
 
 ## Next
 
-- [How it works](how-it-works.md): what the stages, judges and ledger do.
-- [Planning a review](guide/planning.md): writing criteria and targets that judges apply
+- **[Choosing a mode](modes.md):** full text and PubMed, compared with records.
+- **[Examples](../examples/):** this review and three more, to start from.
+- **[Planning a review](guide/planning.md):** writing criteria and targets that judges read
   the way you mean.
-- [Examples](../examples/): three complete reviews to start from.
-- [Troubleshooting](reference/troubleshooting.md).

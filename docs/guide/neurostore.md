@@ -6,22 +6,22 @@ it also holds what its extraction pipeline found about each analysis: the contra
 task, whole brain or region of interest, participants and design. A review can use it in
 three places:
 
-| In `review.yaml` | Replaces | Default route |
+| In `review.yaml` | Replaces | Default mode |
 |---|---|---|
 | `search.neurostore` | the PubMed search | yes |
 | `extraction.neurostore` | judges extracting coordinates from tables | yes |
 | `fulltext.sources: [{type: neurostore}]` | the article, at full-text screening and selection | yes |
 
-The default route uses all three, with combined mode
+The default mode uses all three, with combined mode
 (`screening.fulltext.select_analyses: true`): judges read each study's record and, in one
 pass, decide its eligibility and select its analyses for each target. A complete file is
-[examples/wm-schizophrenia](../../examples/wm-schizophrenia/review.yaml).
+[examples/emotion-regulation](../../examples/emotion-regulation/review.yaml).
 
 ## Search
 
 ```yaml
 search:
-  query: '(schizophreni*[tiab]) AND ("working memory"[tiab] OR n-back[tiab])'
+  query: '"emotion regulation"[tiab] OR "cognitive reappraisal"[tiab] OR reappraisal[tiab]'
   neurostore:
     search_full_text: false   # true: match article text too, not only titles and abstracts
     data_type: coordinate     # coordinate (default) | image | both | null for every study

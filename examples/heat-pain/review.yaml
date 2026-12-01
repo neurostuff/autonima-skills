@@ -1,4 +1,4 @@
-# The PubMed route: a PubMed search, every candidate's full text from PubMed Central, and
+# PubMed with NeuroStore's coordinates: a PubMed search, every candidate's full text from PubMed Central, and
 # NeuroStore's coordinates where it has the study, with judges extracting the rest from the
 # papers' tables. See README.md beside this file.
 name: heat_pain

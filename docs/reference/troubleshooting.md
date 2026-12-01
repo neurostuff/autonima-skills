@@ -34,7 +34,7 @@ in. `--cli` points `run_stage.py` at another command, including a wrapper script
 **Usage limits come sooner than expected.** Judges and your conversation draw on the same
 plan. To use less:
 - keep Sonnet (or your harness's mid-sized model) as the judges' model;
-- keep the records route;
+- keep the records mode;
 - pilot before the full run;
 - leave full-text search off.
 

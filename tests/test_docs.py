@@ -61,7 +61,7 @@ def test_example_passes_init(path, tmp_path):
 
 
 def test_the_default_example_is_the_records_route():
-    spec = yaml.safe_load((ROOT / "examples/wm-schizophrenia/review.yaml").read_text())
+    spec = yaml.safe_load((ROOT / "examples/emotion-regulation/review.yaml").read_text())
     assert "neurostore" in spec["search"]
     assert spec["fulltext"]["sources"][0]["type"] == "neurostore"
     assert "neurostore" in spec["extraction"]
@@ -183,7 +183,7 @@ def test_every_doc_page_is_linked_from_the_index():
 def test_the_orchestrators_starting_point_is_the_default_example():
     """The agent drafts from the skill's copy, and the docs show examples/: they must not drift apart."""
     ref = yaml.safe_load((SKILLS / "cbma-review/references/example-review.yaml").read_text())
-    assert ref == yaml.safe_load((ROOT / "examples/wm-schizophrenia/review.yaml").read_text())
+    assert ref == yaml.safe_load((ROOT / "examples/emotion-regulation/review.yaml").read_text())
 
 
 # --------------------------------------------------------------------------- #
@@ -214,5 +214,5 @@ def test_the_site_builds_strictly(tmp_path):
                          cwd=ROOT, capture_output=True, text=True, timeout=300,
                          env={**os.environ, "NO_MKDOCS_2_WARNING": "1"})
     assert out.returncode == 0, out.stderr
-    page = (tmp_path / "site/examples/wm-schizophrenia/index.html").read_text()
+    page = (tmp_path / "site/examples/emotion-regulation/index.html").read_text()
     assert 'id="reviewyaml"' in page and "claude-sonnet-5-5" in page

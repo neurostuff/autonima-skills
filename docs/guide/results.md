@@ -86,7 +86,7 @@ Elsewhere, it opens the file in your browser.
 State, wherever you use the maps:
 - **the judges' model and harness:** in every decision, and on the results page;
 - **any amendment,** and what it re-opened;
-- **studies not retrieved,** and, on the records route, how many had no NeuroStore record;
+- **studies not retrieved,** and, in the records mode, how many had no NeuroStore record;
 - **points fitted as MNI** for want of a stated space;
 - **your audit:** for each group you checked, how many decisions you read and how many you
   agreed with ([Auditing a complete run](pilot.md#auditing-a-complete-run)).

@@ -18,7 +18,7 @@ Scripts in between do everything that must not depend on memory or good intentio
 
 ## The stages
 
-| Stage | Default route (NeuroStore records) | PubMed route |
+| Stage | Default mode (NeuroStore records) | PubMed modes |
 |---|---|---|
 | 1. Search | NeuroStore's index, then each study's PubMed record | PubMed, complete and de-duplicated |
 | 2. Abstract screening | judges, 25 abstracts per batch | the same |
@@ -28,7 +28,7 @@ Scripts in between do everything that must not depend on memory or good intentio
 | 6. Analysis selection | done in stage 4 | one judge per study, for each analysis × target |
 | 7. Meta-analysis | NiMARE, one map per target | the same |
 
-The route is chosen in planning. You can also mix: NeuroStore search with full text, or
+The mode is chosen in planning; [Choosing a mode](modes.md) compares them. You can also mix: NeuroStore search with full text, or
 records with PMC as a fallback for studies NeuroStore has no record of. See
 [NeuroStore](guide/neurostore.md) and [Full text](guide/full-text.md).
 

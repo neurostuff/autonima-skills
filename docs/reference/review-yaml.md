@@ -45,9 +45,9 @@ analysis, and each one gets a state (`met`, `not_met`, `unclear`). An instructio
 judge how to read the criteria. "Either an activation or a deactivation qualifies" is an
 instruction; as a criterion it could only ever block an include.
 
-## The routes, in keys
+## The modes, in keys
 
-| Route | Keys |
+| Mode | Keys |
 |---|---|
 | **NeuroStore records, combined** (the default) | `search.neurostore`; `fulltext.sources: [{type: neurostore}]`; `extraction.neurostore: {}`; `screening.fulltext.select_analyses: true` |
 | NeuroStore records, two passes | the same, without `select_analyses`; selection is its own stage |
@@ -56,24 +56,24 @@ instruction; as a criterion it could only ever block an include.
 | PubMed, NeuroStore's coordinates | no `search.neurostore`; `fulltext.sources: [{type: pmc}, ...]`; `extraction.neurostore: {fallback: judged}` |
 | PubMed, judged extraction | no `search.neurostore`, no `extraction.neurostore` |
 
-Each route has an example: [examples/](../../examples/).
+Each mode has an example: [examples/](../../examples/).
 
 ## The smallest records review
 
 ```yaml
-name: wm_scz
+name: emotion_regulation
 objective: >
-  Task-fMRI studies of working memory in adults with schizophrenia, for a coordinate-based
-  meta-analysis of patient-control differences.
+  Task-fMRI studies in which participants are instructed to regulate their emotions, for a
+  coordinate-based meta-analysis of down-regulation by reappraisal.
 judges: {harness: claude, model: claude-sonnet-5-5}
 search:
-  query: '(schizophreni*[tiab]) AND ("working memory"[tiab] OR n-back[tiab])'
+  query: '"emotion regulation"[tiab] OR "cognitive reappraisal"[tiab] OR reappraisal[tiab]'
   neurostore: {}
 screening:
   abstract:
-    inclusion: [Participants with schizophrenia, A working-memory task]
+    inclusion: [Human participants, An instructed emotion regulation task]
   fulltext:
-    inclusion: [A healthy control group, Whole-brain results]
+    inclusion: [Task-based fMRI, Whole-brain results]
     select_analyses: true
 fulltext:
   sources: [{type: neurostore}]
@@ -81,8 +81,8 @@ extraction:
   neurostore: {}
 selection:
   targets:
-    - name: patients_gt_controls
-      inclusion: [Patients greater than controls during a working-memory condition]
+    - name: down_regulation
+      inclusion: [Reappraisal to decrease emotion, against a non-regulation baseline]
 ```
 
 ## Changing it

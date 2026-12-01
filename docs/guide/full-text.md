@@ -1,7 +1,7 @@
 # Full text
 
-Judges read articles when you chose the PubMed route, or NeuroStore with full text instead
-of records. On the records route, articles are only a fallback for studies NeuroStore has
+Judges read articles when you chose a PubMed mode, or NeuroStore with full text instead
+of records. In the records mode, articles are only a fallback for studies NeuroStore has
 no record of. This page covers where articles come from and what the judges see of them.
 
 ## Sources

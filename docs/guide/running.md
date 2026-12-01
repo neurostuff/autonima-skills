@@ -58,7 +58,7 @@ limit:
 
 To make a plan go further:
 - **keep Sonnet** as the judges' model;
-- **keep the records route,** where judges read short records instead of articles, and
+- **keep the records mode,** where judges read short records instead of articles, and
   screen each study and select its analyses in the same pass;
 - **pilot first,** so a criteria fix does not re-open a full run;
 - **avoid full-text search,** unless the extra records are worth it.
@@ -72,7 +72,7 @@ with code 4 (`stage_busy`) instead of joining it.
 All state is on disk, in the review folder. After an interruption, a closed terminal, or
 a compacted conversation, ask:
 
-> Continue the review in ./wm_scz.
+> Continue the review in ./emotion_regulation.
 
 The agent runs `ledger.py status` and continues from what it reports. Re-running a stage
 batches only what is pending: decisions already made stand, unless their criteria or input
@@ -81,7 +81,7 @@ changed.
 ## Checking progress
 
 ```bash
-.venv/bin/python autonima-skills/skills/cbma-review/scripts/ledger.py status wm_scz
+.venv/bin/python autonima-skills/skills/cbma-review/scripts/ledger.py status emotion_regulation
 ```
 
 `status` reports:

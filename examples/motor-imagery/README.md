@@ -3,7 +3,7 @@
 Two maps from healthy adults: imagined movement against rest or a non-motor control, and
 imagined movement against performing it.
 
-**Route:** NeuroStore search and coordinates, with judges reading each article.
+**Mode:** NeuroStore search and coordinates, with judges reading each article.
 - **Search:** NeuroStore finds the candidates, so their coordinates are already extracted.
 - **Full text:** judges read each article, because the criteria need what only the paper
   says: who the participants were, and whether action observation came with an instruction
@@ -44,4 +44,4 @@ check the mapping:
   `regex`, `sidecar`) and `id_kind: doi` are in [Full text](../../docs/guide/full-text.md#local-folders).
 - **Records instead of articles:** put `- type: neurostore` first under `fulltext.sources`.
   Your folder and PMC then serve only the studies without a record. See
-  [wm-schizophrenia](../wm-schizophrenia/).
+  [emotion-regulation](../emotion-regulation/).
