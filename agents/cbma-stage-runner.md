@@ -39,10 +39,12 @@ string `AGENT/effort-<level>`, for example `claude-code/claude-sonnet-5-5/effort
 
    ```bash
    PYTHON SKILLS/cbma-review/scripts/run_stage.py REVIEW --stage <stage> \
-       --model <model id from AGENT> [--size <n>] [--limit N]
+       [--model <model id from AGENT>] [--size <n>] [--limit N] [--random] [--seed S]
    ```
 
-   Give this command a 10-minute timeout (600000 ms): it runs for up to 9 minutes.
+   If `review.yaml` sets `judges: {harness, model}`, `run_stage.py` reads them automatically
+   and refuses a mismatched `--model` or `--harness`. Give this command a 10-minute timeout
+   (600000 ms): it runs for up to 9 minutes.
 
    What it does:
    - makes the batches;
@@ -53,7 +55,13 @@ string `AGENT/effort-<level>`, for example `claude-code/claude-sonnet-5-5/effort
    - prints a JSON summary.
 
    It stops at a time budget (9 minutes by default) so that it fits one command.
-   - **Exit code 3:** work remains. Run the same command again, until it exits 0.
+   - **Exit code 0:** nothing the stage can batch is pending.
+   - **Exit code 3:** dispatchable work remains. Run the same command again, until it exits 0.
+   - **Exit code 5 (`usage_limited` / `provider_blocked`):** stop immediately and report;
+     do not retry in a tight loop. Refused calls do not consume item attempts.
+   - **Exit code 6 (`retry_exhausted`):** all remaining pending items used up their
+     attempts (3 by default, counted across calls) and no dispatchable work remains. Stop
+     and report them: an execution problem, never a scientific exclusion.
    - **Exit code 1 with a `ledger_error` about the protocol:** the protocol is not
      registered, or changed since it was. Stop and report it as a PROBLEM. Never run
      `register` or `amend`, and never touch `protocol/`: the orchestrator settles it
@@ -62,12 +70,8 @@ string `AGENT/effort-<level>`, for example `claude-code/claude-sonnet-5-5/effort
      runner's script, which keeps running after its agent stopped. Do not work around it
      and do not start a second loop: report the `stage_busy` record (its host and pid) and
      stop. Two loops on one stage judge the same records twice.
-   - **`usage_limited` true:** stop, and report.
    - **The same items `batched_but_pending` twice running:** that is an input problem.
      Report the items; do not keep retrying.
-   - **`retry_exhausted`:** items that used up their attempts (3 by default, counted
-     across calls). They stay pending: an execution problem, never an exclusion.
-     Report them.
    - **Record the numbers:** keep the summaries' accepted, rejected, judge failures and
      `usage` token totals for your report.
 3. **Fallback,** only when the `claude` CLI is not available to you. Dispatch judges

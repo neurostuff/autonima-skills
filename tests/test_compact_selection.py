@@ -50,7 +50,7 @@ def passing(aid, pos=True):
 def test_schema_states_global_criteria_once_per_analysis():
     batch = prepared(Path("/tmp"))["batch"]
     record = transport.response_schema(batch)["properties"]["items"]["items"]
-    assert set(record["required"]) == {"pmid", "analysis_id", "global", "global_reason", "targets"}
+    assert set(record["required"]) == {"pmid", "analysis_id", "global", "global_reason", "evidence", "targets"}
     assert set(record["properties"]["global"]["required"]) == set(GLOBAL)
     entry = record["properties"]["targets"]["items"]["anyOf"]
     # a target entry carries only that target's own criteria, never the globals
@@ -59,7 +59,8 @@ def test_schema_states_global_criteria_once_per_analysis():
 
 def test_compact_reply_expands_to_pairs_the_ledger_accepts(tmp_path):
     prep = prepared(tmp_path)
-    recovery = transport.save(prep, {"items": [failing("a1"), passing("a2")], "unresolved": []})
+    a2 = dict(passing("a2"), evidence="Patients > controls for 2-back > 0-back")
+    recovery = transport.save(prep, {"items": [failing("a1"), a2], "unresolved": []})
     assert recovery["studies_saved"] == ["111"] and not recovery["pending_pmids"]
     rows = [json.loads(line) for line in prep["output"].read_text().splitlines()]
     assert {(r["analysis_id"], r["target"]) for r in rows} == {("a1", "pos"), ("a1", "neg"), ("a2", "pos"), ("a2", "neg")}
@@ -68,6 +69,7 @@ def test_compact_reply_expands_to_pairs_the_ledger_accepts(tmp_path):
     assert all(r["reason"] == "ROI-restricted (GI1 not met)." for r in a1)
     a2pos = next(r for r in rows if r["analysis_id"] == "a2" and r["target"] == "pos")
     assert a2pos["include"] is True and a2pos["criteria"] == {"GI1": "met", "GE1": "not_met", "I1": "met"}
+    assert a2pos["evidence"] == "Patients > controls for 2-back > 0-back"
     # The ledger's own validator takes the expanded pairs unchanged.
     errs, recs = ledger.validate_selection([{k: v for k, v in r.items() if k != "pmid"} for r in rows],
                                            prep["batch"]["items"][0], TARGETS, list(GLOBAL))
@@ -86,8 +88,10 @@ def test_an_incomplete_compact_record_leaves_the_study_pending(tmp_path, bad):
     record = bad()
     others = [failing("a1")] if record["analysis_id"] == "a2" else [passing("a2")]
     recovery = transport.save(prep, {"items": others + [record], "unresolved": []})
+    # Valid sibling analysis is preserved for partial ingest, while the study stays pending for retry.
     assert recovery["pending_pmids"] == ["111"] and not recovery["studies_saved"]
-    assert not prep["output"].exists()
+    rows = [json.loads(line) for line in prep["output"].read_text().splitlines()]
+    assert {r["analysis_id"] for r in rows} == {others[0]["analysis_id"]}
 
 
 def test_a_missing_analysis_leaves_the_study_pending(tmp_path):
@@ -99,11 +103,11 @@ def test_a_missing_analysis_leaves_the_study_pending(tmp_path):
 def test_the_format_is_opt_in_per_workspace(tmp_path):
     review = tmp_path / "ws" / "review"
     review.mkdir(parents=True)
-    assert ledger.selection_output_format(review) == "pairs"
+    assert ledger.selection_output_format(review) == "compact"
     agents = tmp_path / "ws" / ".claude" / "agents"
     agents.mkdir(parents=True)
-    (agents / "judge_output_formats.json").write_text('{"selection": "compact"}')
-    assert ledger.selection_output_format(review) == "compact"
+    (agents / "judge_output_formats.json").write_text('{"selection": "pairs"}')
+    assert ledger.selection_output_format(review) == "pairs"
     (agents / "judge_output_formats.json").write_text('{"selection": "terse"}')
     with pytest.raises(ledger.LedgerError):
         ledger.selection_output_format(review)

@@ -52,8 +52,8 @@ TOOL = "autonima-skills"
 Http = Callable[[str, Dict[str, str]], bytes]
 
 
-def _default_http(url: str, data: Dict[str, str]) -> bytes:
-    req = urllib.request.Request(url, data=urllib.parse.urlencode(data).encode(),
+def _default_http(url: str, data: Dict[str, object]) -> bytes:
+    req = urllib.request.Request(url, data=urllib.parse.urlencode(data, doseq=True).encode(),
                                  headers={"User-Agent": TOOL})
     with urllib.request.urlopen(req, timeout=90) as resp:
         return resp.read()
@@ -73,7 +73,7 @@ class PMCSource:
         self.interval = 0.11 if api_key else 0.34
         self._last = 0.0
 
-    def _call(self, endpoint: str, params: Dict[str, str]) -> bytes:
+    def _call(self, endpoint: str, params: Dict[str, object]) -> bytes:
         params = dict(params, tool=TOOL)
         if self.email:
             params["email"] = self.email
@@ -97,10 +97,42 @@ class PMCSource:
             delay *= 2
         raise RuntimeError("unreachable")
 
+    def prefetch_pmcids(self, pmids: List[str]) -> None:
+        """Batch-resolve PMCIDs for PMIDs missing one in search records (200 per elink call).
+
+        Passes repeated id= parameters (NCBI one-to-one mode) so each PMID gets its own linkset.
+        Only caches PMIDs that explicitly appear as a single-ID linkset; any PMID omitted or
+        returned in a grouped linkset stays uncached and falls back to per-PMID lookup."""
+        missing = [p for p in pmids if not (self.records.get(p) or {}).get("pmcid")]
+        if not hasattr(self, "_elink_cache"):
+            self._elink_cache: Dict[str, Optional[str]] = {}
+        missing = [p for p in missing if p not in self._elink_cache]
+        for i in range(0, len(missing), 200):
+            chunk = missing[i:i + 200]
+            try:
+                data = json.loads(self._call("elink", {"dbfrom": "pubmed", "db": "pmc", "id": chunk,
+                                                       "linkname": "pubmed_pmc", "retmode": "json"}))
+            except Exception:  # noqa: BLE001 -- fall back to per-PMID lookup inside fetch()
+                continue
+            for linkset in data.get("linksets", []):
+                ids = linkset.get("ids") or []
+                if len(ids) != 1:
+                    continue
+                src_pmid = str(ids[0])
+                pmcid = None
+                for db in linkset.get("linksetdbs", []):
+                    if db.get("links"):
+                        pmcid = f"PMC{db['links'][0]}"
+                        break
+                self._elink_cache[src_pmid] = pmcid
+
     def pmcid_for(self, pmid: str) -> Optional[str]:
         pmcid = (self.records.get(pmid) or {}).get("pmcid")
         if pmcid:
             return pmcid
+        cache = getattr(self, "_elink_cache", None)
+        if cache is not None and pmid in cache:
+            return cache[pmid]
         data = json.loads(self._call("elink", {"dbfrom": "pubmed", "db": "pmc", "id": pmid,
                                                "linkname": "pubmed_pmc", "retmode": "json"}))
         for linkset in data.get("linksets", []):
@@ -116,7 +148,11 @@ class PMCSource:
         path = self.cache / f"{pmcid}.xml"
         if not path.exists():
             raw = self._call("efetch", {"db": "pmc", "id": pmcid.replace("PMC", ""), "retmode": "xml"})
-            path.write_bytes(raw)
+            if b"<" not in raw[:500]:
+                raise ValueError(f"PMC efetch returned non-XML response for {pmcid}")
+            tmp = path.with_suffix(".xml.tmp")
+            tmp.write_bytes(raw)
+            tmp.replace(path)
         raw = path.read_bytes()
         return {"result": "file", "raw": raw, "format": "jats", "origin": str(path), "pmcid": pmcid}
 
@@ -176,8 +212,9 @@ class LocalSource:
             digits = re.sub(r"\D", "", raw)
             return str(int(digits)) if digits else None
         if self.id_kind == "doi":
-            doi = urllib.parse.unquote(raw).lower().replace("_", "/")
-            return by_doi.get(doi)
+            base = urllib.parse.unquote(raw).lower()
+            # Try unmodified DOI first (preserves underscores in suffixes), then first '_' as '/', then all '_'.
+            return by_doi.get(base) or by_doi.get(base.replace("_", "/", 1)) or by_doi.get(base.replace("_", "/"))
         if self.id_kind == "pmcid":
             key = raw.upper() if raw.upper().startswith("PMC") else f"PMC{raw}"
             return by_pmcid.get(key)
@@ -187,7 +224,8 @@ class LocalSource:
         paths = self.index.get(pmid)
         if not paths:
             return {"result": "not_found", "reason": f"no file for this PMID under {self.root}"}
-        # Several files for one PMID (e.g. article.html and supplement.html): use the largest.
+        # Several files for one PMID (e.g. article.html and supplement.html): use the largest as primary,
+        # and keep the rest so gather() can attach any supplementary tables without losing them.
         path = max(paths, key=lambda p: p.stat().st_size)
         raw = path.read_bytes()
         fmt = docnorm.detect_format(path, raw) if self.format == "auto" else self.format
@@ -227,8 +265,37 @@ def build_sources(spec: dict, review_dir: Path, records: Dict[str, dict], http: 
     return sources
 
 
+def _merge_supplements(parsed: dict, other_files: List[str], fmt_setting: str) -> None:
+    """Attach tables parsed from supplementary files for the same PMID, de-duplicated."""
+    if not other_files:
+        return
+    used_ids = {t["table_id"] for t in parsed["tables"]}
+    extra_lines: List[str] = []
+    for fpath in other_files:
+        p = Path(fpath)
+        try:
+            raw = p.read_bytes()
+            fmt = docnorm.detect_format(p, raw) if fmt_setting == "auto" else fmt_setting
+            sup = docnorm.normalize(raw, fmt)
+        except Exception:  # noqa: BLE001 -- never fail primary article on a supplemental parse error
+            continue
+        for t in sup.get("tables") or []:
+            if not t.get("has_data"):
+                continue
+            tid = docnorm._unique_table_id(f"sup_{p.stem}_{t['table_id']}", used_ids)
+            t = dict(t, table_id=tid, label=t.get("label") or f"Supplement ({p.name})", duplicate_of=None)
+            parsed["tables"].append(t)
+            extra_lines.append(f"[TABLE {t['table_id']}: {t['label']} {t['caption']}]".replace("  ", " "))
+    if extra_lines:
+        docnorm.mark_duplicates(parsed["tables"])
+        parsed["text_md"] = parsed["text_md"].rstrip() + "\n\n## Supplementary tables\n\n" + "\n\n".join(extra_lines) + "\n"
+
+
 def gather(review_dir: Path, pmids: List[str], sources: list) -> List[dict]:
     docs_root = review_dir / "docs"
+    for src in sources:
+        if isinstance(src, PMCSource) and len(pmids) > 1:
+            src.prefetch_pmcids(pmids)
     entries = []
     for n, pmid in enumerate(pmids, 1):
         attempts, best = [], None
@@ -243,6 +310,8 @@ def gather(review_dir: Path, pmids: List[str], sources: list) -> List[dict]:
                 continue
             try:
                 parsed = docnorm.normalize(got["raw"], got["format"])
+                if got.get("other_files"):
+                    _merge_supplements(parsed, got["other_files"], getattr(src, "format", "auto"))
             except Exception as exc:  # noqa: BLE001
                 attempts.append({"source": src.name, "result": "parse_error", "origin": got["origin"],
                                  "reason": f"{type(exc).__name__}: {exc}"})

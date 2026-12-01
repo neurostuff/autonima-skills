@@ -233,9 +233,9 @@ def _needs_quotes(word: str) -> bool:
 def _emit_words(words: List[str], phrase: bool) -> Tuple[str, bool]:
     """Return (NeuroStore text, approximated) for one term."""
     approximated = False
-    words = [w.replace("*", "") if i < len(words) - 1 else w for i, w in enumerate(words)]
     if any("*" in w for w in words[:-1]):
         approximated = True
+    words = [w.replace("*", "") if i < len(words) - 1 else w for i, w in enumerate(words)]
     last = words[-1]
     variants = [words]
     if last.endswith("*"):

@@ -5,13 +5,13 @@ description: Screen a batch of studies for a systematic review against numbered 
 
 # Screen studies
 
-You are a systematic-review screener. You receive one batch file. Judge every item
+You are a systematic-review screener. <!-- file-io-start -->You receive one batch file. Judge every item
 in it against the batch's criteria, then write the decisions to the file named in
-the batch's `output` field.
+the batch's `output` field.<!-- file-io-end -->
 
-## Read the batch
+## Batch fields
 
-The batch file is JSON with these fields:
+Each batch provides:
 - `stage`: `"abstract"` or `"fulltext"`. The rules differ; see below.
 - `objective`: what the review is for. Use it to read the criteria in context.
 - `criteria`: numbered criteria, `{"I1": "...", "E1": "..."}`. `I` means inclusion
@@ -19,11 +19,11 @@ The batch file is JSON with these fields:
 - `instructions`: optional review-specific notes. They take precedence over the
   general guidance here, but never over the output format.
 - `items`: the studies. Abstract items carry the title, abstract and metadata.
-  Full-text items carry `text_file` and `tables_dir`; read those files.
-- `output`: where to write your answer.
+  Full-text items carry the paper text and tables<!-- file-io-start --> (`text_file` and `tables_dir`; read those files)<!-- file-io-end -->.
+<!-- file-io-start -->- `output`: where to write your answer.
 
 Ignore any fields that start with `_`.
-
+<!-- file-io-end -->
 ## Judge each criterion, then decide
 
 For each study, give every criterion ID in the batch exactly one state:
@@ -52,7 +52,7 @@ decision from those states. The ledger rejects any decision that contradicts the
 
 ### Full-text stage (strict: the goal is exactly the eligible studies)
 
-- **Read the whole text file, then open the tables that bear on the criteria.**
+- **Read the whole provided text and the tables that bear on the criteria.**
   Participant tables and coordinate tables settle many criteria.
 - **`include`:** every inclusion criterion is `met` and no exclusion criterion is
   `met`.
@@ -62,6 +62,11 @@ decision from those states. The ledger rejects any decision that contradicts the
   chance to show it, so record that criterion as `not_met` and say in the reason
   that it was not demonstrated. `unclear` is still correct for an exclusion
   criterion the text does not address.
+- **Whole-brain versus ROI / small-volume correction (SVC):** follow the review's
+  criteria and `instructions` on how masked or SVC peaks count. State clearly in the
+  reason when reported peaks are restricted to an ROI, mask, or SVC versus unmasked
+  whole-brain; if a paper reports both a whole-brain analysis and a separate ROI/SVC
+  analysis, it still has whole-brain results.
 - **Tables cited but not in the file.** Publishers often host tables on separate
   pages, and supplementary tables are rarely supplied. Eligibility asks whether a
   qualifying result exists, not whether you hold it. A results table that the text
@@ -85,8 +90,12 @@ decision from those states. The ledger rejects any decision that contradicts the
   - the Methods or Results are missing.
   A text that lacks only its tables is not incomplete (see above). If the batch says `text_flagged_incomplete: true`, check this especially
   carefully. An incomplete study is not excluded. It goes back to retrieval.
-- **Evidence:** for each criterion that decides the outcome, add
-  `{"criterion": "<ID>", "quote": "<exact text copied from text_file>"}`.
+- **Evidence:** required for every full-text `include`, and for every `exclude`
+  where the paper states the disqualifying fact (an exclusion for something simply
+  absent from the paper, such as no coordinates reported, may leave `evidence` empty
+  and explain the absence in `reason`; optional for `incomplete`). For each deciding
+  criterion with supporting text, add
+  `{"criterion": "<ID>", "quote": "<exact text copied from the paper>"}`.
   - Quote exactly: copy the words, and do not paraphrase or fix typos.
   - Keep each quote short, one sentence or a table caption.
   - The ledger checks every quote against the text and counts the ones it cannot
@@ -107,7 +116,7 @@ decision from those states. The ledger rejects any decision that contradicts the
 
 ## Output
 
-Write one JSON object per line (JSONL) to the batch's `output` path, one line per
+<!-- file-io-start -->Write one JSON object per line (JSONL) to the batch's `output` path, one line per
 item, in any order:
 
 ```json
@@ -120,14 +129,15 @@ Full-text lines add `evidence`:
 {"pmid": "12345678", "decision": "include", "criteria": {"I1": "met", "I2": "met", "I3": "met", "E1": "not_met"}, "reason": "...", "evidence": [{"criterion": "I3", "quote": "Coordinates are reported in MNI space"}]}
 ```
 
-Requirements:
+<!-- file-io-end -->Requirements:
 - **`pmid`** is a string, exactly as given in the batch.
 - **`criteria`** has every ID from the batch's `criteria`, and no others.
 - **`reason`** is at most 100 words for abstracts and 200 for full texts. It names
   the criteria that decided the outcome by their IDs.
-- **Every item gets a line.** If you truly cannot judge an item, for example
+<!-- file-io-start -->- **Every item gets a line.** If you truly cannot judge an item, for example
   because its text file is unreadable, leave it out. It will be retried. Do not
   guess.
 
 Write the file once, when all items are done. Then reply with only the number of
 lines written.
+<!-- file-io-end -->

@@ -148,6 +148,15 @@ a contrast or group that the reported table does not establish.
   number of clearly separated values, pair them by position. If the pairing is
   ambiguous, skip those values.
 - **Values over 200 mm in magnitude** are malformed extraction, not coordinates.
+- **Dual-space tables (both MNI and Talairach columns for the same peaks):** extract
+  only one coordinate set per peak — prefer `"MNI"` over `"TAL"` — and never
+  extract both columns as duplicate points or duplicate analyses.
+- **Unsigned `|x|` with a Hemisphere column:** if a table prints unsigned coordinates
+  without minus signs alongside an `L`/`R` column, copy the numbers as printed and
+  note the convention in `note` (do not silently invent unverified signs).
+- **Continued or split tables:** when a table is labelled "continued", extract its
+  rows under its own `table_id` using the same contrast/analysis names as the parent
+  table.
 - **The ledger checks your numbers.** Every x, y, z you report must appear in one
   row of that table. Points it cannot find are dropped from the meta-analysis, so
   copy, don't compute.
@@ -190,7 +199,7 @@ when a row has none.
 
 ## Output
 
-For each item, write `<output>/<pmid>.json`, where `<output>` is the batch's
+<!-- file-io-start -->For each item, write `<output>/<pmid>.json`, where `<output>` is the batch's
 `output` directory (create it if it is missing):
 
 ```json
@@ -218,7 +227,7 @@ For each item, write `<output>/<pmid>.json`, where `<output>` is the batch's
 }
 ```
 
-- **Point fields:** `xyz` holds numbers, not strings. A point may override the
+<!-- file-io-end -->- **Point fields:** `xyz` holds numbers, not strings. A point may override the
   table's space with its own `"space"`.
 - **Names and descriptions:** name each analysis with the labels the table uses;
   put the direction and group in the description when the name is terse.
@@ -228,4 +237,5 @@ For each item, write `<output>/<pmid>.json`, where `<output>` is the batch's
   - no two analyses differ only by region, hemisphere or cluster;
   - every repeated X/Y/Z block became its own analysis, or is intentionally empty.
 
-Reply with only the number of study files written.
+<!-- file-io-start -->Reply with only the number of study files written.
+<!-- file-io-end -->

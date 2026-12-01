@@ -29,12 +29,15 @@ import csv
 import datetime as dt
 import hashlib
 import json
+import math
+import os
 import re
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from collections import Counter
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple
@@ -242,10 +245,11 @@ def cmd_search(review: Path, client: Optional[Client] = None) -> dict:
         else:
             results, total = client.search(params["query"], params["search_full_text"], *filters)
         pmids = sorted({p for p in (clean_pmid(r.get("pmid")) for r in results) if p}, key=int)
+        pmid_set = set(pmids)
         # Logged, not carried and not repaired: whether its number is also a result says if it was a
         # duplicate of a study that is in anyway.
         malformed = [{"id": r.get("id"), "pmid": r.get("pmid"), "name": r.get("name"), "doi": r.get("doi"),
-                      "number_also_found": next(iter(re.findall(r"\d+", str(r["pmid"]))), None) in pmids}
+                      "number_also_found": next(iter(re.findall(r"\d+", str(r["pmid"]))), None) in pmid_set}
                      for r in results if r.get("pmid") and not clean_pmid(r.get("pmid"))]
         log = {"params": params, "translation": translated, "base_url": client.base_url, "searched_at": now(),
                "reported_total": total, "base_studies": len(results), "pmids": pmids, "malformed_pmid": malformed,
@@ -314,8 +318,27 @@ def record_options(spec: dict) -> dict:
 
 
 def _space(value) -> Optional[str]:
-    value = str(value or "").upper()
-    return value if value in ("MNI", "TAL") else None
+    v = re.sub(r"[^A-Z]", "", str(value or "").upper())
+    if v.startswith("MNI"):
+        return "MNI"
+    if v.startswith("TAL"):
+        return "TAL"
+    return None
+
+
+def _valid_xyz(coords) -> bool:
+    return (isinstance(coords, list) and len(coords) == 3
+            and all(type(c) in (int, float) and math.isfinite(c) and abs(c) <= 200 for c in coords))
+
+
+def _atomic_write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        tmp.write_text(text)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def record_from_version(pmid: str, base_study: dict, version: dict, roles: List[str]) -> dict:
@@ -329,9 +352,7 @@ def record_from_version(pmid: str, base_study: dict, version: dict, roles: List[
                    "values": [{"value": v.get("value"),
                                "kind": VALUE_KINDS.get(str(v.get("kind") or "").lower(), "other")}
                               for v in p.get("values") or [] if v.get("kind")]}
-                  for p in a.get("points") or []
-                  if isinstance(p.get("coordinates"), list) and len(p["coordinates"]) == 3
-                  and all(isinstance(c, (int, float)) for c in p["coordinates"])]
+                  for p in a.get("points") or [] if _valid_xyz(p.get("coordinates"))]
         if not points:
             continue
         meta = a.get("metadata") if isinstance(a.get("metadata"), dict) else {}
@@ -392,7 +413,7 @@ def needed_pmids(review: Path) -> List[str]:
 def cmd_records(review: Path, client: Optional[Client] = None, pmids: Optional[Iterable[str]] = None,
                 workers: int = 8) -> dict:
     spec = load_spec(review)
-    if (spec.get("extraction") or {}).get("neurostore") is None:
+    if "neurostore" not in (spec.get("extraction") or {}):
         raise NeuroStoreError("review.yaml sets no extraction.neurostore")
     opts = record_options(spec)
     pmids = [str(p) for p in (pmids if pmids is not None else needed_pmids(review))]
@@ -424,7 +445,7 @@ def cmd_records(review: Path, client: Optional[Client] = None, pmids: Optional[I
             print(f"WARNING: {len(failed)} studies could not be fetched and stay without records; run again. "
                   f"First: {failed[0]}", file=sys.stderr)
     folder.mkdir(parents=True, exist_ok=True)
-    snap_path.write_text(json.dumps({"schema": SNAPSHOT_SCHEMA, "options": options, "studies": studies}, indent=1))
+    _atomic_write(snap_path, json.dumps({"schema": SNAPSHOT_SCHEMA, "options": options, "studies": studies}, indent=1))
     records = folder / "records"
     records.mkdir(exist_ok=True)
     by_source, unavailable = Counter(), Counter()
@@ -435,7 +456,7 @@ def cmd_records(review: Path, client: Optional[Client] = None, pmids: Optional[I
             rec = studies.get(p)
             target = records / f"{p}.analyses.json"
             if rec and rec.get("analyses"):
-                target.write_text(json.dumps(to_records_file(rec), indent=1))
+                _atomic_write(target, json.dumps(to_records_file(rec), indent=1))
                 by_source[rec.get("source")] += 1
             else:
                 target.unlink(missing_ok=True)

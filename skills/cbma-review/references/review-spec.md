@@ -8,6 +8,10 @@ objective: >                    # REQUIRED. What the meta-analysis is for; shown
   Identify task-based fMRI studies of working memory in adults with schizophrenia
   that report whole-brain activation coordinates for patients versus controls.
 
+judges:                         # optional, recommended: locked in protocol and enforced by run_stage.py
+  harness: claude               # claude | codex
+  model: claude-sonnet-5-5      # judge model id for every stage
+
 search:
   query: '(schizophrenia[tiab]) AND ("working memory"[tiab]) AND (fMRI[tiab] OR "functional magnetic resonance"[tiab])'
   date_from: 2000/01/01         # optional, publication date, YYYY/MM/DD; leave both out for all years
@@ -76,6 +80,7 @@ selection:                      # analysis-level selection for each meta-analyti
         - Resting-state or connectivity maps
       instructions: ""                   # optional, guidance for this target only
   instructions: ""                       # optional, guidance for every target
+  text: focused                          # focused (default: Methods+Results+table notes) | full
 
 meta:
   estimator: mkdadensity        # mkdadensity | ale | kda
@@ -113,7 +118,14 @@ over 1,802 documents from five reviews).
 - **Hashes:** the trimmed view and its version are part of the full-text input hash, so
   switching the setting, or a new trim version, reopens full-text decisions. With the
   default, `full`, hashes are unchanged.
-- **Scope:** full-text screening only. Extraction and selection still read the whole text.
+- **Scope:** full-text screening only. Extraction uses its table + coordinate-space
+  context view; standalone selection defaults to `selection.text: focused` (title,
+  abstract, full Methods, full Results, and table captions/footers/headers, omitting
+  Introduction and Discussion; set `selection.text: full` for full text), recording
+  `text_view` and `selection_text_version` on every decision and hashing both into the
+  selection input hash. In combined mode (`screening.fulltext.select_analyses: true`) the
+  judge reads the full-text view instead, so `selection.text` has no effect there and is not
+  part of the selection hash.
 - **Preview:** `python scripts/trim.py REVIEW` reports how much each source would be cut;
   `--pmid PMID` prints one document's trimmed view.
 
