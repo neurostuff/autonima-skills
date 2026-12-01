@@ -363,7 +363,9 @@ def test_the_codex_harness_judges_with_one_tool_free_exec_turn(tmp_path, capsys,
         assert argv[:3] == ["exec", "-m", "gpt-x"] and argv[-1] == "-"
         assert 'model_reasoning_effort="low"' in argv and "features.shell_tool=false" in argv
         assert argv[argv.index("--sandbox") + 1] == "read-only"
-        assert "## Scientific skill: screen-studies" in call["prompt"]
+        dev_args = [a for a in argv if a.startswith("developer_instructions=")]
+        assert len(dev_args) == 1 and "## Scientific skill: screen-studies" in dev_args[0]
+        assert "## Scientific skill: screen-studies" not in call["prompt"]
     decisions = [json.loads(line) for line in open(rv / "decisions" / "abstract.jsonl")]
     assert {d["agent"] for d in decisions} == {"codex-cli/gpt-x/effort-low/single-response-v2"}
     assert (rv / "work" / "abstract" / "codex_runner" / "state.json").exists()

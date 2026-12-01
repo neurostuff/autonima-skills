@@ -619,6 +619,8 @@ async function paneSelection(pane, it, ui) {
       // Every target's reason for this analysis, under its row. Selecting a target takes a verdict on it.
       const shared = outOfAll(aid) ? sharedOut(aid) : [];
       add(table, h('tr', { class: 'why-row' }, h('td', { colspan: targets.length + 2 },
+        a.evidence ? h('div', { class: 'small muted' }, '“', a.evidence, '”',
+          a.evidence_match === 'none' ? h('span', { class: 'flag' }, ' · ⚠ quote not found in paper') : null) : null,
         shared.map((id) => h('div', { class: 'small muted' }, critChip(id), ' ', all[id])),
         h('table', { class: 'plain' }, targets.map((t) => {
           const c = (d.cells[aid] || {})[t];
@@ -826,8 +828,18 @@ async function viewFindings(main) {
     const others = Object.keys(s.all_criteria).filter((id) => !s.criteria.some((c) => c.id === id));
     if (others.length) {
       const sel = h('select', {}, others.map((id) => h('option', { value: id }, `${id}: ${(s.all_criteria[id] || '').slice(0, 80)}`)));
-      add(card, h('details', {}, h('summary', {}, 'Note something about another criterion'),
-        h('div', { class: 'row' }, sel, h('button', { class: 'btn small', onclick: () => { s.criteria.push({ id: sel.value, text: s.all_criteria[sel.value], items: [], note: '' }); card.insertBefore(criterionBlock(stage, s.criteria[s.criteria.length - 1]), card.lastElementChild.previousElementSibling); } }, 'Add a note'))));
+      let detailsEl;
+      detailsEl = h('details', {}, h('summary', {}, 'Note something about another criterion'),
+        h('div', { class: 'row' }, sel, h('button', { class: 'btn small', onclick: () => {
+          if (!sel.value) return;
+          const id = sel.value;
+          const entry = { id, text: s.all_criteria[id], items: [], note: '' };
+          s.criteria.push(entry);
+          card.insertBefore(criterionBlock(stage, entry), detailsEl);
+          sel.remove(sel.selectedIndex);
+          if (!sel.options.length) detailsEl.remove();
+        } }, 'Add a note')));
+      add(card, detailsEl);
     }
     if (s.disagree || s.criteria.length) add(card, h('p', { class: 'tiny' }, `Changing a criterion here is an amendment, and it re-opens all ${fmt(s.decisions)} ${STAGE_NAME[stage]} decisions${S.ov.pilot ? '' : ', which the judges then decide again'}.`));
     add(page, card);
@@ -835,19 +847,23 @@ async function viewFindings(main) {
   set(main, page);
 }
 function criterionBlock(stage, c) {
-  const area = h('textarea', { placeholder: 'What should this criterion say? (optional)', rows: 2 });
-  area.value = c.note || '';
-  const status = h('span', { class: 'tiny' }, '');
-  const save = async () => {
-    try { await api('criterion-note', { stage, criterion: c.id, note: area.value }); status.textContent = 'Saved.'; }
-    catch (e) { banner(e.message); }
-  };
+  let notebox = null;
+  if (c.id !== 'unspecified') {
+    const area = h('textarea', { placeholder: 'What should this criterion say? (optional)', rows: 2 });
+    area.value = c.note || '';
+    const status = h('span', { class: 'tiny' }, '');
+    const save = async () => {
+      try { await api('criterion-note', { stage, criterion: c.id, note: area.value }); status.textContent = 'Saved.'; }
+      catch (e) { banner(e.message); }
+    };
+    notebox = h('div', { class: 'notebox' }, area, h('div', { class: 'row' }, h('button', { class: 'btn small', onclick: save }, 'Save note'), status));
+  }
   return h('div', { class: 'section' },
     h('h3', {}, critChip(c.id), ' ', c.text || 'No criterion named'),
     c.items.length ? h('ul', { class: 'clean small' }, c.items.map((it) => h('li', {},
       h('span', { class: 'state-not_met' }, `Judged ${it.judged}. `), it.note || 'No note.',
       h('div', { class: 'tiny' }, (it.analysis_id ? `${it.analysis || it.analysis_id} × ${it.target} · ` : '') + (it.title || it.pmid))))) : null,
-    h('div', { class: 'notebox' }, area, h('div', { class: 'row' }, h('button', { class: 'btn small', onclick: save }, 'Save note'), status)));
+    notebox);
 }
 async function copy(text) {
   try { await navigator.clipboard.writeText(text); $('#copied').textContent = 'Copied.'; }

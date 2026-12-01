@@ -21,6 +21,7 @@ review.yaml `meta: unknown_space:` sets the default.
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import copy
 import json
 import sys
@@ -49,7 +50,8 @@ def apply_unknown_space(studyset_data: dict, ids: list, policy: str):
     Returns (studyset copy, analysis ids to fit, report). With "mni", every unknown-space point
     is labelled MNI; with "exclude", an analysis holding any unknown-space point is dropped.
     NiMARE takes an analysis's space from its first point, so analyses whose points mix spaces
-    are counted too: their later points follow the first point's space whatever they say."""
+    are counted too: call normalize_mixed_spaces() before Studyset.to_dataset() so mixed-space
+    TAL points are converted per point rather than inheriting the first point's space."""
     if policy not in UNKNOWN_SPACE:
         raise ValueError(f"unknown-space policy must be one of {UNKNOWN_SPACE}")
     data = copy.deepcopy(studyset_data)
@@ -81,6 +83,89 @@ def apply_unknown_space(studyset_data: dict, ids: list, policy: str):
     return data, keep, report
 
 
+def normalize_mixed_spaces(studyset_data: dict, ids: list, tal2mni_fn):
+    """Convert TAL points inside mixed MNI+TAL analyses to MNI per point.
+
+    NiMARE's Studyset.to_dataset() sets an analysis's space from its first point only, which
+    would either leave later TAL points unconverted or convert MNI points as if they were TAL.
+    Normalizing mixed analyses to homogeneous MNI before to_dataset() prevents silent coordinate
+    corruption while leaving pure-TAL analyses for NiMARE's standard conversion."""
+    data = copy.deepcopy(studyset_data)
+    wanted = set(ids)
+    converted_points = 0
+    for study in data.get("studies", []):
+        for analysis in study.get("analyses", []):
+            if analysis["id"] not in wanted:
+                continue
+            points = analysis.get("points") or []
+            spaces = {p.get("space") for p in points if p.get("space")}
+            if not ({"TAL", "MNI"} <= spaces):
+                continue
+            tal_points = [p for p in points if p.get("space") == "TAL"]
+            coords = [p["coordinates"] for p in tal_points]
+            mni_coords = tal2mni_fn(coords)
+            for point, xyz in zip(tal_points, mni_coords):
+                point["coordinates"] = [round(float(v), 4) for v in xyz]
+                point["space"] = "MNI"
+                converted_points += 1
+    return data, converted_points
+
+
+def target_stats(studyset_data: dict, ids: list) -> dict:
+    """Compute per-target study count, maximum analyses per study, and analysis space counts."""
+    wanted = set(ids)
+    study_of = {}
+    spaces = Counter()
+    for study in studyset_data.get("studies", []):
+        for analysis in study.get("analyses", []):
+            aid = analysis["id"]
+            study_of[aid] = study["id"]
+            if aid not in wanted:
+                continue
+            pts = {p.get("space") for p in (analysis.get("points") or []) if p.get("space")}
+            if len(pts) > 1:
+                spaces["mixed"] += 1
+            elif len(pts) == 1:
+                spaces[next(iter(pts))] += 1
+            else:
+                spaces["unknown"] += 1
+    per_study = Counter(study_of.get(i, i.split("-", 1)[0]) for i in ids)
+    return {
+        "studies": len(per_study),
+        "max_analyses_per_study": max(per_study.values(), default=0),
+        "spaces": dict(spaces),
+    }
+
+
+def merge_summary(meta_root: Path, updated: dict, partial: bool) -> dict:
+    """Write meta_root/summary.json, preserving untouched targets on partial --targets runs."""
+    meta_root.mkdir(parents=True, exist_ok=True)
+    summary_path = meta_root / "summary.json"
+    merged = {}
+    if partial and summary_path.exists():
+        try:
+            existing = json.loads(summary_path.read_text())
+            if isinstance(existing, dict):
+                merged.update(existing)
+        except json.JSONDecodeError:
+            pass
+    merged.update(updated)
+    summary_path.write_text(json.dumps(merged, indent=1))
+    return merged
+
+
+def _require_protocol_if_review(review_dir: Path) -> None:
+    """Fail if review.yaml is present but the protocol is unregistered or drifted."""
+    spec_path = review_dir / "review.yaml"
+    if not spec_path.exists():
+        return
+    ledger_dir = Path(__file__).resolve().parents[2] / "cbma-review" / "scripts"
+    if str(ledger_dir) not in sys.path:
+        sys.path.insert(0, str(ledger_dir))
+    import ledger  # type: ignore
+    ledger.require_protocol(ledger.Review(review_dir))
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("review_dir", type=Path)
@@ -100,9 +185,17 @@ def main(argv=None) -> int:
         from nimare.correct import FDRCorrector, FWECorrector
         from nimare.meta.cbma import ALE, KDA, MKDADensity
         from nimare.nimads import Studyset
+        from nimare.utils import tal2mni
         from nimare.workflows import CBMAWorkflow
+        import numpy as np
     except ImportError:
         print("NiMARE is required for this stage: pip install nimare", file=sys.stderr)
+        return 1
+
+    try:
+        _require_protocol_if_review(args.review_dir)
+    except Exception as exc:
+        print(str(exc), file=sys.stderr)
         return 1
 
     spec_meta = {}
@@ -137,15 +230,21 @@ def main(argv=None) -> int:
             return FWECorrector(method=corrector_name, **corrector_args)
         raise SystemExit(f"unknown corrector {corrector_name}")
 
+    def _tal2mni(coords):
+        return tal2mni(np.asarray(coords, dtype=float))
+
     summary = {}
     for target in targets:
         selected = [n["analysis_id"] for n in annotation["notes"] if n["note"].get(target) is True]
         target_data, ids, space_report = apply_unknown_space(studyset_data, selected, unknown_space)
-        study_of = {a["id"]: s["id"] for s in studyset_data.get("studies", []) for a in s.get("analyses", [])}
-        n_studies = len({study_of.get(i, i.split("-", 1)[0]) for i in ids})
+        stats = target_stats(target_data, ids)
+        n_studies = stats["studies"]
         out_dir = meta_root / target
         out_dir.mkdir(parents=True, exist_ok=True)
-        info = {"target": target, "analyses": len(ids), "studies": n_studies, "selected_analyses": len(selected),
+        info = {"target": target, "analyses": len(ids), "studies": n_studies,
+                "max_analyses_per_study": stats["max_analyses_per_study"],
+                "spaces": stats["spaces"],
+                "selected_analyses": len(selected),
                 "estimator": estimator_name, "corrector": corrector_name, "unknown_space": space_report}
         if n_studies < args.min_studies:
             info["skipped"] = f"only {n_studies} studies (< --min-studies {args.min_studies})"
@@ -153,6 +252,9 @@ def main(argv=None) -> int:
             summary[target] = info
             (out_dir / "summary.json").write_text(json.dumps(info, indent=1))
             continue
+        target_data, converted_tal = normalize_mixed_spaces(target_data, ids, _tal2mni)
+        if converted_tal:
+            space_report["points_converted_from_mixed_tal"] = converted_tal
         dataset = Studyset(only_analyses(target_data, ids)).to_dataset()
         if len(dataset.ids) != len(ids):
             print(f"{target}: the dataset holds {len(dataset.ids)} analyses, {len(ids)} were selected; "
@@ -166,7 +268,7 @@ def main(argv=None) -> int:
         (out_dir / "summary.json").write_text(json.dumps(info, indent=1))
         summary[target] = info
         print(json.dumps(info))
-    (meta_root / "summary.json").write_text(json.dumps(summary, indent=1))
+    merge_summary(meta_root, summary, partial=bool(args.targets))
     return 0
 
 

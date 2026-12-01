@@ -41,7 +41,7 @@ batch and your output combine them.
 
 ## Output
 
-One JSON line per study, written to the batch's `output` path:
+<!-- file-io-start -->One JSON line per study, written to the batch's `output` path:
 
 ```json
 {"pmid": "12345678", "decision": "include", "criteria": {"I1": "met", "E1": "not_met"}, "reason": "...",
@@ -50,11 +50,12 @@ One JSON line per study, written to the batch's `output` path:
                "criteria": {"GI1": "met", "GE1": "not_met", "I1": "met"}, "reason": "..."}]}
 ```
 
-- **An included study lists every analysis × target pair.** The ledger accepts a study
+<!-- file-io-end -->- **An included study lists every analysis × target pair.** The ledger accepts a study
   only when its screening and all of its pairs are complete and consistent. Otherwise
   the whole study stays pending.
 - **Reasons:** at most 200 words for the study and 80 per analysis decision.
-- **An item you cannot judge:** leave its line out; it is retried.
+<!-- file-io-start -->- **An item you cannot judge:** leave its line out; it is retried.
 
 Write the file once, when all items are done. Reply with only the number of lines
 written.
+<!-- file-io-end -->

@@ -63,12 +63,14 @@ ws, pkg = Path(sys.argv[1]), Path(sys.argv[2])
 path = ws / ".claude" / "settings.json"
 settings = json.loads(path.read_text()) if path.exists() else {}
 deny = settings.setdefault("permissions", {}).setdefault("deny", [])
-rules = [f"Edit(/{d}/**)" for d in (ws / ".claude" / "skills", ws / ".claude" / "agents",
-                                    ws / ".agents" / "skills", pkg / "skills", pkg / "agents")]
-rules += ["Edit(.claude/skills/**)", "Edit(.claude/agents/**)"]
+dirs = (ws / ".claude" / "skills", ws / ".claude" / "agents",
+        ws / ".agents" / "skills", pkg / "skills", pkg / "agents")
+rules = [f"{tool}(/{d}/**)" for tool in ("Edit", "Write") for d in dirs]
+rules += [f"{tool}({rel})" for tool in ("Edit", "Write")
+          for rel in (".claude/skills/**", ".claude/agents/**", ".agents/skills/**")]
 deny += [r for r in rules if r not in deny]
 path.write_text(json.dumps(settings, indent=2) + "\n")
-print(f"wrote {len(rules)} edit-deny rules into {path}")
+print(f"wrote {len(rules)} edit/write-deny rules into {path}")
 PY
 
 # Record what was installed, with the interpreter. `ledger.py status` compares against it and

@@ -31,10 +31,14 @@ from typing import Dict, List, Optional
 # A table counts as a coordinate candidate when its header names coordinates, or
 # when some row holds three adjacent cells that look like a stereotaxic triple.
 _COORD_HEADER = re.compile(
-    r"\b(mni|talairach|tal|coordinates?|x\s*,\s*y\s*,\s*z|peak)\b|^\s*[xyz]\s*(\(mm\))?\s*$",
+    r"\b(mni|talairach|tal|coordinates?|x\s*[,/; ]\s*y\s*[,/; ]\s*z|peak|foci|focus|locus)\b|^\s*[xyz]\s*(\(mm\))?\s*$",
     re.I,
 )
 _SIGNED_NUM = re.compile(r"^[\s(]*[-−–+]?\d{1,3}(\.\d+)?[\s)]*$")
+_TRIPLE_CELL = re.compile(
+    r"^\s*[\(\[]?\s*[-−–+]?\d{1,3}(?:\.\d+)?\s*(?:[,/;]|\s+)\s*"
+    r"[-−–+]?\d{1,3}(?:\.\d+)?\s*(?:[,/;]|\s+)\s*[-−–+]?\d{1,3}(?:\.\d+)?\s*[\)\]]?\s*$"
+)
 _REF_HEADING = re.compile(r"^\s*(references?|bibliography|literature cited|works cited)\s*$", re.I)
 _REF_CLASS = re.compile(r"(^|[\s_-])(ref-?list|references?|bibliography|citations?)($|[\s_-])", re.I)
 # Not "form": ASP.NET-style publisher pages (JAMA, LWW journals) wrap the whole page, article
@@ -89,15 +93,19 @@ def expand_grid(rows: List[List[dict]]) -> List[List[str]]:
 
 
 def is_coordinate_candidate(grid: List[List[str]], caption: str = "") -> bool:
-    header_text = " ".join(grid[0]) if grid else ""
+    header_rows = grid[:3]
+    header_text = " ".join(cell for row in header_rows for cell in row)
     if _COORD_HEADER.search(caption) and re.search(r"\b(mni|talairach|coordinates?)\b", caption, re.I):
         return True
-    for cell in (grid[0] if grid else []) + (grid[1] if len(grid) > 1 else []):
-        if _COORD_HEADER.search(cell):
-            return True
+    for row in header_rows:
+        for cell in row:
+            if _COORD_HEADER.search(cell):
+                return True
     for row in grid:
         run = 0
         for cell in row:
+            if cell and _TRIPLE_CELL.match(cell):
+                return True
             run = run + 1 if cell and _SIGNED_NUM.match(cell) else 0
             if run >= 3:
                 return True
@@ -170,11 +178,16 @@ def _jats_text(el: Optional[ET.Element]) -> str:
     return _clean("".join(parts))
 
 
+def _find_local(el: ET.Element, tag: str) -> Optional[ET.Element]:
+    return next((c for c in el if _local(c.tag) == tag), None)
+
+
 def _jats_table(wrap: ET.Element, index: int) -> dict:
-    label = _clean("".join(wrap.find("label").itertext())) if wrap.find("label") is not None else ""
-    caption_el = wrap.find("caption")
+    label_el = _find_local(wrap, "label")
+    label = _clean("".join(label_el.itertext())) if label_el is not None else ""
+    caption_el = _find_local(wrap, "caption")
     caption = _clean(" ".join(caption_el.itertext())) if caption_el is not None else ""
-    foot_el = wrap.find("table-wrap-foot")
+    foot_el = _find_local(wrap, "table-wrap-foot")
     footer = _clean(" ".join(foot_el.itertext())) if foot_el is not None else ""
     rows: List[List[dict]] = []
     # A table-wrap can hold several <table> elements: a one-cell label table followed by the
@@ -256,8 +269,8 @@ def parse_jats(xml_bytes: bytes) -> dict:
             lines.extend([f"[TABLE {t['table_id']}: {t['label']} {t['caption']}]".replace("  ", " "), ""])
             return
         if tag == "fig":
-            label = node.find("label")
-            caption = node.find("caption")
+            label = _find_local(node, "label")
+            caption = _find_local(node, "caption")
             text = _clean(" ".join(caption.itertext())) if caption is not None else ""
             lab = _clean("".join(label.itertext())) if label is not None else "Figure"
             lines.extend([f"[FIGURE: {lab} {text}]", ""])
@@ -357,24 +370,36 @@ class _TreeBuilder(HTMLParser):
         self.cur.children.append(data)
 
 
+def _nearest_table(node: _Node) -> Optional[_Node]:
+    cur = node.parent
+    while cur is not None:
+        if cur.tag == "table":
+            return cur
+        cur = cur.parent
+    return None
+
+
 def _html_table(table: _Node, index: int) -> dict:
-    caption_el = next(table.iter("caption"), None)
+    caption_el = next((c for c in table.iter("caption") if _nearest_table(c) is table), None)
     caption = caption_el.text() if caption_el is not None else ""
     label = ""
     footer = ""
     # Publisher markup usually wraps a table in a container that also holds the
-    # label, caption and footnotes; look one or two levels up.
+    # label, caption and footnotes; look one or two levels up, stopping if the
+    # container holds multiple tables (otherwise we could grab a sibling's caption).
     container = table.parent
     for _ in range(2):
-        if container is None or container.tag == "root":
+        if container is None or container.tag in ("root", "body", "main", "article"):
+            break
+        if sum(1 for _ in container.iter("table")) > 1:
             break
         for n in container.iter():
             c = n.cls().lower()
-            if _is_inside(n, table):
+            if _is_inside(n, table) or n.tag == "h1":
                 continue
             if not label and re.search(r"\blabel\b", c):
                 label = n.text()
-            elif not caption and re.search(r"caption|title", c):
+            elif not caption and re.search(r"caption|title", c) and not re.search(r"(article|page|site)[_-]?title", c):
                 caption = n.text()
             elif not footer and re.search(r"foot|legend|notes?\b", c):
                 footer = n.text()
@@ -385,11 +410,13 @@ def _html_table(table: _Node, index: int) -> dict:
         m = re.match(r"^(table\s+[\w.]+)[.:]?\s*", caption, re.I)
         if m:
             label = m.group(1)
-    tfoot = next(table.iter("tfoot"), None)
+    tfoot = next((c for c in table.iter("tfoot") if _nearest_table(c) is table), None)
     if tfoot is not None and not footer:
         footer = tfoot.text()
     rows: List[List[dict]] = []
     for tr in table.iter("tr"):
+        if _nearest_table(tr) is not table:
+            continue
         if tfoot is not None and _is_inside(tr, tfoot):
             continue
         cells = [
@@ -398,7 +425,8 @@ def _html_table(table: _Node, index: int) -> dict:
         ]
         if cells:
             rows.append(cells)
-    table_id = table.attrs.get("id") or (table.parent.attrs.get("id") if table.parent else "") or f"T{index}"
+    parent_id = (table.parent.attrs.get("id") if table.parent and sum(1 for _ in table.parent.iter("table")) == 1 else "")
+    table_id = table.attrs.get("id") or parent_id or f"T{index}"
     return table_record(table_id, label, caption, footer, rows, "")
 
 
@@ -446,6 +474,16 @@ def _is_inside(node: _Node, ancestor: _Node) -> bool:
     return False
 
 
+def _unique_table_id(tid: str, used: set) -> str:
+    base = tid
+    n = 2
+    while tid in used:
+        tid = f"{base}_{n}"
+        n += 1
+    used.add(tid)
+    return tid
+
+
 def parse_html(html_bytes: bytes) -> dict:
     builder = _TreeBuilder()
     builder.feed(html_bytes.decode("utf-8", errors="replace"))
@@ -454,6 +492,7 @@ def parse_html(html_bytes: bytes) -> dict:
     title_el = next(root.iter("h1"), None) or next(root.iter("title"), None)
     title = title_el.text() if title_el is not None else ""
     tables: List[dict] = []
+    used_ids: set = set()
     lines: List[str] = [f"# {title}", ""]
     in_refs = {"flag": False}
 
@@ -465,6 +504,21 @@ def parse_html(html_bytes: bytes) -> dict:
 
     def structural(g: _Node) -> bool:
         return g.tag in _BLOCK_TAGS or g.tag in _CONTAINER_TAGS or g.tag == "table" or bool(re.match(r"h[1-6]$", g.tag))
+
+    # Memoize subtree structural checks once so deeply nested publisher HTML parses in O(N).
+    has_struct_desc: Dict[int, bool] = {}
+
+    def contains_structural(node: _Node) -> bool:
+        nid = id(node)
+        if nid not in has_struct_desc:
+            found = False
+            for c in node.children:
+                if isinstance(c, _Node) and c.tag not in _DROP_TAGS:
+                    if structural(c) or contains_structural(c):
+                        found = True
+                        break
+            has_struct_desc[nid] = found
+        return has_struct_desc[nid]
 
     def emit(n: _Node) -> None:
         # Loose text and inline elements between structural children form paragraphs;
@@ -483,7 +537,7 @@ def parse_html(html_bytes: bytes) -> dict:
                 continue
             if c.tag in _DROP_TAGS:
                 continue
-            if not structural(c) and not any(structural(g) for g in c.iter()):
+            if not structural(c) and not contains_structural(c):
                 run.append(c.text())
                 continue
             flush()
@@ -498,12 +552,16 @@ def parse_html(html_bytes: bytes) -> dict:
                 if heading and heading != title:
                     lines.extend(["#" * int(c.tag[1]) + " " + heading, ""])
                 continue
-            if in_refs["flag"]:
-                continue
             if c.tag == "table":
+                # Keep tables even if they appear in back-matter after References.
                 t = _html_table(c, len(tables) + 1)
+                t["table_id"] = _unique_table_id(t["table_id"], used_ids)
                 tables.append(t)
                 lines.extend([f"[TABLE {t['table_id']}: {t['label']} {t['caption']}]".replace("  ", " "), ""])
+                continue
+            if in_refs["flag"]:
+                if contains_structural(c):
+                    emit(c)
                 continue
             if c.tag == "figure" and next(c.iter("table"), None) is None:
                 cap = next(c.iter("figcaption"), None)
@@ -512,7 +570,7 @@ def parse_html(html_bytes: bytes) -> dict:
             # A block is one paragraph only if nothing structural sits anywhere below it.
             # Checking direct children alone flattened whole articles wrapped in
             # <div><main>, tables included (Wiley and PMC pages in the ACE corpus).
-            if c.tag in _BLOCK_TAGS and not any(structural(g) for g in c.iter()):
+            if c.tag in _BLOCK_TAGS and not contains_structural(c):
                 text = c.text()
                 if text:
                     lines.extend([text, ""])
@@ -526,6 +584,7 @@ def parse_html(html_bytes: bytes) -> dict:
     for t in _script_tables(root, len(tables)):
         if t["table_id"] in seen_ids:
             continue
+        t["table_id"] = _unique_table_id(t["table_id"], used_ids)
         tables.append(t)
         lines.extend([f"[TABLE {t['table_id']}: {t['label']} {t['caption']}]".replace("  ", " "), ""])
     mark_duplicates(tables)
@@ -726,10 +785,17 @@ def write_doc(out_root: Path, pmid: str, parsed: dict, *, source: str, origin: s
     for old in tables_dir.glob("*.json"):
         old.unlink()
     (doc_dir / "text.md").write_text(parsed["text_md"], encoding="utf-8")
+    used_safe: set = set()
+    remap: Dict[str, str] = {}
     for t in parsed["tables"]:
-        safe = re.sub(r"[^A-Za-z0-9_.-]", "_", t["table_id"])
+        old_id = t["table_id"]
+        safe = _unique_table_id(re.sub(r"[^A-Za-z0-9_.-]", "_", old_id), used_safe)
+        remap.setdefault(old_id, safe)
         t["table_id"] = safe
-        (tables_dir / f"{safe}.json").write_text(json.dumps(t, indent=1), encoding="utf-8")
+    for t in parsed["tables"]:
+        if t.get("duplicate_of") in remap:
+            t["duplicate_of"] = remap[t["duplicate_of"]]
+        (tables_dir / f"{t['table_id']}.json").write_text(json.dumps(t, indent=1), encoding="utf-8")
     meta = {
         "pmid": pmid,
         "source": source,

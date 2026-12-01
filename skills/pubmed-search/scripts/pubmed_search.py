@@ -363,7 +363,7 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
         if not found.exists():
             ap.error("search.neurostore is set: run `neurostore.py search REVIEW` first")
         neurostore_pmids = read_pmids(found)
-    if not query and not pmids and not neurostore_pmids:
+    if not query and not pmids and neurostore_pmids is None:
         ap.error("give a query or PMIDs, on the command line or under search: in review.yaml")
     try:
         log = run(args.review_dir, query, pmids, args.date_from or spec.get("date_from"),

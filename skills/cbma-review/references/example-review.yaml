@@ -5,6 +5,10 @@ objective: >
   that report whole-brain activation coordinates, for a coordinate-based
   meta-analysis of patient-control differences.
 
+judges:
+  harness: claude
+  model: claude-sonnet-5-5
+
 search:
   query: >-
     (schizophreni*[tiab]) AND ("working memory"[tiab] OR n-back[tiab] OR "sternberg"[tiab])

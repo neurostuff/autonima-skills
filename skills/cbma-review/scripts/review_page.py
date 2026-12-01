@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import random
 import re
@@ -102,11 +103,16 @@ def unclear(criteria: Optional[dict]) -> List[str]:
     return [k for k, v in (criteria or {}).items() if v == "unclear"]
 
 
+def unclear_inclusion(criteria: Optional[dict]) -> List[str]:
+    """Inclusion criteria left unclear (unmentioned exclusion criteria on an include are normal)."""
+    return [k for k, v in (criteria or {}).items() if v == "unclear" and k.lstrip("G")[:1] == "I"]
+
+
 def close_cell(rec: dict) -> bool:
-    """A selection decision that could go the other way: selected on a criterion marked unclear,
-    or left out although no criterion failed."""
+    """A selection decision that could go the other way: selected with an inclusion criterion
+    marked unclear, or left out although no criterion failed."""
     if rec["include"]:
-        return bool(unclear(rec.get("criteria")))
+        return bool(unclear_inclusion(rec.get("criteria")))
     return not [c for c in deciding(rec.get("criteria"), True) if rec["criteria"].get(c) != "unclear"]
 
 
@@ -170,7 +176,7 @@ class Snapshot:
     # ------------------------------------------------------------------ load
     def load(self) -> None:
         rv = self.rv = ledger.Review(self.root)
-        self.status = ledger.cmd_status(rv)
+        self.status = ledger.cmd_status(rv, write=False)
         self.decisions = {s: rv.valid_decisions(s) for s in pilot.STAGES}
         self.criteria = {s: rv.criteria[s] for s in pilot.STAGES}
         self.targets = list(self.criteria["selection"]["payload"]["targets"])
@@ -229,9 +235,12 @@ class Snapshot:
                           deciding=[] if r["decision"] == "incomplete" else deciding(r.get("criteria"), excluded),
                           reason=r.get("reason") or "", flags=[],
                           close=[])
-                # A close call: included with a criterion left unclear, or excluded on a single
-                # criterion with another left unclear. Either could go the other way on one reading.
-                if r["decision"] == "include" or (excluded and len(it["deciding"]) == 1):
+                # A close call: included with an inclusion criterion left unclear, or excluded on a
+                # single criterion with another left unclear. Unmentioned exclusion criteria on an
+                # include are normal and should not flood the close-calls lane.
+                if r["decision"] == "include":
+                    it["close"] = unclear_inclusion(r.get("criteria"))
+                elif excluded and len(it["deciding"]) == 1:
                     it["close"] = unclear(r.get("criteria"))
                 if stage == "abstract":
                     it["abstract"] = self.rv.records.get(pmid, {}).get("abstract") or ""
@@ -253,6 +262,11 @@ class Snapshot:
         else:
             cells = defaultdict(list)
             for (pmid, aid, target), r in self.decisions["selection"].items():
+                # Combined screen-and-select writes all-false selection rows for studies excluded at
+                # full text; keep them in the fulltext lane rather than double-counting in selection.
+                ft_rec = self.decisions["fulltext"].get((pmid,))
+                if ft_rec is not None and ft_rec.get("decision") != "include":
+                    continue
                 cells[pmid].append(r)
             shared = self.criteria["selection"]["payload"]["global"]
             for pmid, rows in cells.items():
@@ -313,17 +327,30 @@ class Snapshot:
     def selection_detail(self, pmid: str) -> dict:
         a = self.analyses(pmid) or {"analyses": []}
         cells: Dict[str, dict] = defaultdict(dict)
+        ev_by_aid: Dict[str, str] = {}
+        ev_match_by_aid: Dict[str, str] = {}
         for (p, aid, target), r in self.decisions["selection"].items():
             if p == pmid:
-                cells[aid][target] = {"include": bool(r["include"]), "criteria": r.get("criteria") or {},
-                                      "deciding": deciding(r.get("criteria"), not r["include"]),
-                                      "reason": r.get("reason") or "", "close": close_cell(r),
-                                      "verdict": _verdict(self.verdicts.get(("selection", pmid, aid, target)))}
+                if r.get("evidence") and aid not in ev_by_aid:
+                    ev_by_aid[aid] = r["evidence"]
+                    if r.get("evidence_match"):
+                        ev_match_by_aid[aid] = r["evidence_match"]
+                cell = {"include": bool(r["include"]), "criteria": r.get("criteria") or {},
+                        "deciding": deciding(r.get("criteria"), not r["include"]),
+                        "reason": r.get("reason") or "", "close": close_cell(r),
+                        "verdict": _verdict(self.verdicts.get(("selection", pmid, aid, target)))}
+                if r.get("evidence"):
+                    cell["evidence"] = r["evidence"]
+                    if r.get("evidence_match"):
+                        cell["evidence_match"] = r["evidence_match"]
+                cells[aid][target] = cell
         ft = self.decisions["fulltext"].get((pmid,)) or {}
         return {"pmid": pmid, "fulltext_reason": ft.get("reason"), "has_text": (self.rv.doc_dir(pmid) / "text.md").exists(),
                 "analyses": [{"analysis_id": x["analysis_id"], "name": x.get("name"),
                               "description": x.get("description"), "table": x.get("table_label"),
-                              "caption": x.get("table_caption"), "n_points": x.get("n_points")}
+                              "caption": x.get("table_caption"), "n_points": x.get("n_points"),
+                              **({"evidence": ev_by_aid[x["analysis_id"]]} if x["analysis_id"] in ev_by_aid else {}),
+                              **({"evidence_match": ev_match_by_aid[x["analysis_id"]]} if x["analysis_id"] in ev_match_by_aid else {})}
                              for x in a["analyses"] if x["analysis_id"] in cells],
                 "cells": cells}
 
@@ -445,6 +472,34 @@ class Snapshot:
         return out
 
     # -------------------------------------------------------------- overview
+    @staticmethod
+    def _exhausted_abstracts(rv: ledger.Review) -> set:
+        """Pending abstracts that already reached max_attempts in a runner state file."""
+        work = rv.work_dir("abstract")
+        attempts: Dict[str, int] = {}
+        max_attempts = 3
+        for runner in ("claude_runner", "codex_runner"):
+            path = work / runner / "state.json"
+            if not path.exists():
+                continue
+            try:
+                data = json.loads(path.read_text())
+            except json.JSONDecodeError:
+                continue
+            for k, v in (data.get("attempts") or {}).items():
+                attempts[k] = max(attempts.get(k, 0), int(v))
+            if isinstance(data.get("max_attempts"), int) and data["max_attempts"] > 0:
+                max_attempts = data["max_attempts"]
+        if not attempts:
+            return set()
+        ch = rv.criteria["abstract"]["hash"]
+        out = set()
+        for pmid in rv.pending("abstract"):
+            key = hashlib.sha256(json.dumps([ch, pmid, rv.input_hash("abstract", pmid), None]).encode()).hexdigest()
+            if attempts.get(key, 0) >= max_attempts:
+                out.add(pmid)
+        return out
+
     def overview(self) -> dict:
         rv, st = self.rv, self.status
         records = len(rv.records)
@@ -452,7 +507,7 @@ class Snapshot:
         eligible = {"abstract": records, "fulltext": len(rv.with_text())}
         sel_eligible = [p for p in rv.fulltext_included() if (self.analyses(p) or {}).get("analyses")]
         judged["selection"], eligible["selection"] = len(self.items("selection")), len(sel_eligible)
-        pilot_run = judged["abstract"] < records
+        pilot_run = (judged["abstract"] + len(self._exhausted_abstracts(rv))) < records
         crit = {}
         for stage in ("abstract", "fulltext"):
             counts = {"excluded": Counter(), "uncertain": Counter(), "alone": Counter()}

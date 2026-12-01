@@ -157,10 +157,10 @@ If `REVIEW/review.yaml` exists, run `LEDGER init REVIEW` and continue from
    `claude-sonnet-5-5` for every stage in Claude Code (`run_stage.py`'s default).
    - **Never default to your own model.** A judge reads one batch and returns one JSON
      response; a larger model mostly adds cost.
-   - **Keep the answer for the whole review.** It is the model in `AGENT` for every
-     stage. Decisions record their model, so a review that switches midway mixes
-     judges.
-   - **With Codex,** ask for a model id; there is no default.
+   - **Record it in `review.yaml` under `judges: {harness, model}`.** It is registered
+     with the protocol and automatically used and enforced by `run_stage.py` across
+     resumed or compacted sessions so a review never silently switches judges midway.
+   - **With Codex,** ask for a model id and set `judges: {harness: codex, model: ...}`.
 3. **Scope:** the question, the population, and the meta-analytic targets.
    - **Ask once about neighbouring scope.** When an adjacent paradigm shares the design of
      the one the user named, ask whether it belongs, as its own target, pooled, or out of
@@ -382,19 +382,19 @@ Then do the stage's audit (below) yourself.
 
 **What the script's exit codes and summary mean:**
 - **0:** nothing the stage can batch is pending.
-- **3:** work remains. Run the same command again: each call stops at a time budget
-  (9 minutes by default) so that it fits one shell command.
+- **3:** dispatchable work remains. Run the same command again: each call stops at a
+  time budget (9 minutes by default) so that it fits one shell command.
 - **4:** another live process holds the stage, usually an earlier runner's script.
   Do not start a second loop; report the `stage_busy` record and stop.
+- **5 (`usage_limited` / `provider_blocked`):** the provider refused a call (usage,
+  session or rate limit). Dispatch stops; report it, and run again after the limit
+  resets. A refused call does not use up an item's attempts.
+- **6 (`retry_exhausted`):** all remaining pending items failed `--max-attempts` times
+  (3 by default, counted across calls for unchanged inputs) and no dispatchable work
+  remains. They stay pending. This is an execution problem, never a scientific
+  exclusion. Report them; raising `--max-attempts` explicitly permits more attempts.
 - **1 with a `ledger_error` about the protocol:** the protocol is not registered, or
   has changed since. Follow Registration.
-- **`usage_limited` true:** the provider refused a call (usage, session or rate
-  limit). Dispatch stops; report it, and run again after the limit resets. A refused
-  call does not use up an item's attempts.
-- **`retry_exhausted`:** items that failed `--max-attempts` times (3 by default,
-  counted across calls for unchanged inputs). They stay pending. This is an execution
-  problem, never a scientific exclusion. Report them; raising `--max-attempts`
-  explicitly permits more attempts.
 - **`usage`:** the stage's cumulative token use, each attempt counted once. Usage a
   CLI did not report is counted as unknown, never as zero.
 
@@ -465,9 +465,11 @@ pilot the user asked for. Otherwise, after each stage:
    - **With `extraction.neurostore.fallback: judged`** (a hybrid), then run the `extraction`
      stage: judges extract exactly the studies NeuroStore had no analyses for.
    - **Without it,** those studies stay pending, and are reported.
-6. **Selection:** run the `selection` stage. Judges receive the full article and the
-   extracted analyses, and must decide every analysis × target pair. Skip the stage
-   if `review.yaml` defines no targets.
+6. **Selection:** run the `selection` stage. Judges receive the paper's selection view
+   (title, abstract, full Methods, full Results, and table captions/footers/headers) and
+   the extracted analyses, and decide every analysis × target pair in compact form with
+   one concise verbatim `evidence` quote per analysis. Skip the stage if `review.yaml`
+   defines no targets.
 7. **Export and meta-analysis:** `LEDGER export REVIEW`, then follow `cbma-nimare`.
 
 ## Audit checklist (between stages; it is part of the method)

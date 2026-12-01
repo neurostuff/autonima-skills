@@ -71,7 +71,7 @@ def run(review: Path, known: List[str], pm_client=None, ns_client=None) -> dict:
     if not missing:
         return report
 
-    pm_client = pm_client or pubmed_search.Client(email=os.environ.get("NCBI_EMAIL"),
+    pm_client = pm_client or pubmed_search.Client(email=spec.get("email") or os.environ.get("NCBI_EMAIL"),
                                                   api_key=os.environ.get("NCBI_API_KEY"))
     records, not_found = pubmed_search.fetch_records(pm_client, missing)
     by_pmid = {r["pmid"]: r for r in records}

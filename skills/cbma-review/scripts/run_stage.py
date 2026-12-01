@@ -53,6 +53,7 @@ import socket
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 from typing import Optional, Tuple
 
@@ -63,6 +64,9 @@ import stage_bookkeeping as bookkeeping  # noqa: E402
 
 JUDGE = ledger.JUDGES
 SIZE = {"abstract": 25, "fulltext": 2, "extraction": 1, "selection": 1}
+# Do not launch a new judge when less than this many seconds remain in --time-budget
+# (scaled down for small test budgets). Prevents doomed launches that waste tokens and attempts.
+MIN_LAUNCH_MARGIN = {"abstract": 25, "fulltext": 45, "extraction": 45, "selection": 45}
 # The CLI each harness runs, and the name its decisions are recorded under.
 HARNESS = {"claude": "claude-code", "codex": "codex-cli"}
 
@@ -87,6 +91,7 @@ def judge_one(batch: Path, stage: str, args, skills: Path, timeout=None) -> dict
     effort = ledger.judge_effort(args.review_dir, stage)
     directory = single_response.new_attempt(batch, args.harness, args.model, effort)
     recovery = None
+    timed_out = False
     timeout = timeout if timeout is not None else args.judge_timeout
     try:
         prepared = single_response.prepare(batch, skills)
@@ -98,15 +103,17 @@ def judge_one(batch: Path, stage: str, args, skills: Path, timeout=None) -> dict
                 directory=directory)
         ok, err = True, None
     except subprocess.TimeoutExpired:
-        ok, err = False, f"timed out after {timeout or args.judge_timeout}s"
+        ok, err, timed_out = False, f"timed out after {timeout or args.judge_timeout}s", True
     except (OSError, ValueError, KeyError, TypeError) as exc:
         ok, err = False, str(exc)[-500:]
     # Includes preparation failures, which occur before the CLI adapter starts.
     record = json.loads((directory / 'attempt.json').read_text())
     if record.get('status') == 'started':
         single_response.finish_attempt(directory, status='failed', error=err)
+    context_requested = bool(ok and recovery and not recovery.get("items_saved") and recovery.get("context_requests"))
     return {"batch": batch.name, "ok": ok, "error": err, "attempt_id": directory.name,
             "audit": str(directory), "recovery": recovery, "provider_blocked": bookkeeping.provider_blocked(err),
+            "timed_out": timed_out, "context_requested": context_requested,
             "judge_path": single_response.VERSION, "seconds": round(time.monotonic() - started)}
 
 
@@ -124,7 +131,8 @@ def ingest(review: Path, stage: str, agent: str, summary: dict) -> None:
     for stem, log in logs.items():
         if not (work / f"{stem}.json").exists() and log.exists():
             done.mkdir(parents=True, exist_ok=True)
-            log.rename(done / f"{time.strftime('%Y%m%dT%H%M%S')}_{log.name}")
+            stamp = f"{time.strftime('%Y%m%dT%H%M%S')}_{uuid.uuid4().hex[:6]}"
+            log.rename(done / f"{stamp}_{log.name}")
     summary["accepted"] += report["accepted"]
     summary["rejected"] += report["rejected"]
     summary["errors"] += report["errors"][:20]
@@ -195,8 +203,8 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("review_dir", type=Path)
     ap.add_argument("--stage", choices=list(JUDGE), required=True)
-    ap.add_argument("--model", help="the judges' model id, recorded with every decision (default for "
-                                    f"--harness claude: {DEFAULT_CLAUDE_JUDGE}; required for codex)")
+    ap.add_argument("--model", help="the judges' model id, recorded with every decision (default: review.yaml "
+                                    f"judges.model, or {DEFAULT_CLAUDE_JUDGE} for claude; required for codex)")
     ap.add_argument("--size", type=int)
     ap.add_argument("--limit", type=int, help="batch at most this many items in the first round (pilots)")
     ap.add_argument("--random", action="store_true",
@@ -210,23 +218,43 @@ def main(argv=None) -> int:
     ap.add_argument("--max-attempts", type=int, default=3, help="persistent attempts per unchanged item")
     ap.add_argument("--time-budget", type=int, default=540, help="seconds before this call returns")
     ap.add_argument("--judge-timeout", type=int, default=900)
-    ap.add_argument("--harness", choices=list(HARNESS), default="claude", help="which CLI judges the batches")
+    ap.add_argument("--harness", choices=list(HARNESS), default=None,
+                    help="which CLI judges the batches (default: review.yaml judges.harness, else claude)")
     ap.add_argument("--cli", help="the harness's CLI command (default: claude or codex; a wrapper that "
                                   "forwards its arguments works, and tests pass a fake)")
     args = ap.parse_args(argv)
-    if not args.model:
-        if args.harness != "claude":
-            ap.error("--model is required with --harness codex")
-        args.model = DEFAULT_CLAUDE_JUDGE
     if os.environ.get("CBMA_BATCH_JUDGE") == "1":
         ap.error("a batch judge cannot start a stage runner")
-    args.cli = args.cli or args.harness
-    # The workspace's own settings, beside the review folder, wherever the runner is started from.
-    args.agents_dir = args.review_dir.resolve().parent / ".claude" / "agents"
     if any(n <= 0 for n in (args.size or SIZE[args.stage], args.parallel, args.rounds,
                             args.max_attempts, args.time_budget, args.judge_timeout)) or (
                             args.limit is not None and args.limit <= 0):
         ap.error("numeric controls must be positive")
+
+    review = args.review_dir.resolve()
+    try:
+        spec_judges = (ledger.load_spec(review).get("judges") or {})
+    except ledger.LedgerError as exc:
+        print(json.dumps({"ledger_error": str(exc)}))
+        return 1
+    reg_harness = spec_judges.get("harness")
+    reg_model = spec_judges.get("model")
+    if args.harness is not None and reg_harness and args.harness != reg_harness:
+        print(json.dumps({"ledger_error": f"review.yaml registers judges.harness={reg_harness!r}, not {args.harness!r}; "
+                                          "amend the protocol to change harness"}))
+        return 1
+    args.harness = args.harness or reg_harness or "claude"
+    if args.model and reg_model and args.model != reg_model:
+        print(json.dumps({"ledger_error": f"review.yaml registers judges.model={reg_model!r}, not {args.model!r}; "
+                                          "amend the protocol to change judge model"}))
+        return 1
+    args.model = args.model or reg_model
+    if not args.model:
+        if args.harness != "claude":
+            ap.error("--model is required with --harness codex (or set judges.model in review.yaml)")
+        args.model = DEFAULT_CLAUDE_JUDGE
+    args.cli = args.cli or args.harness
+    # The workspace's own settings (walking up from the review folder), wherever the runner is started from.
+    args.agents_dir = ledger.find_workspace(review) / ".claude" / "agents"
     args.max_thinking_tokens = None
     if args.harness == "claude":
         try:
@@ -234,7 +262,6 @@ def main(argv=None) -> int:
         except (OSError, ValueError, KeyError, TypeError) as exc:
             ap.error(f"invalid judge thinking-budget configuration: {exc}")
 
-    review = args.review_dir.resolve()
     skills = Path(ledger.SKILLS_ROOT)
     judge = JUDGE[args.stage]
     effort = ledger.judge_effort(review, args.stage)
@@ -243,6 +270,7 @@ def main(argv=None) -> int:
         agent += f"/thinking-budget-{args.max_thinking_tokens}"
     agent += "/" + single_response.VERSION
     deadline = time.monotonic() + args.time_budget
+    launch_margin = min(MIN_LAUNCH_MARGIN[args.stage], args.time_budget * 0.25)
     summary = {"stage": args.stage, "judge": judge, "effort": effort, "agent": agent, "rounds": 0,
                "batches_dispatched": 0, "accepted": 0, "rejected": 0, "judge_failures": [], "errors": []}
     if args.max_thinking_tokens is not None:
@@ -260,6 +288,7 @@ def main(argv=None) -> int:
         state_dir.mkdir(exist_ok=True)
         state_path = state_dir / 'state.json'
         state = json.loads(state_path.read_text()) if state_path.exists() else {'attempts': {}, 'pilots': {}}
+        state['max_attempts'] = args.max_attempts
         attempts = state['attempts']
         scope = None
         if args.limit:
@@ -286,7 +315,8 @@ def main(argv=None) -> int:
                 candidates = sorted(rv.pending(args.stage), key=int)
                 # Studies the user named are judged in the pilot, up to half of it: the user
                 # knows their answer, so each one tests the criteria. The rest stays random.
-                named = [p for p in candidates if p in ledger.known_studies(review)][:args.limit // 2]
+                known_set = ledger.known_studies(review)
+                named = [p for p in candidates if p in known_set][:args.limit // 2]
                 rest = [p for p in candidates if p not in named]
                 initial = sorted(named + random.Random(args.seed).sample(
                     rest, min(args.limit - len(named), len(rest))), key=int)
@@ -308,7 +338,9 @@ def main(argv=None) -> int:
         ingest(review, args.stage, agent, summary)
         blocked = False
         exhausted = set()
-        while pending() and summary['rounds'] < args.rounds and time.monotonic() < deadline - 5 and not blocked:
+        no_dispatchable_work = False
+        cache_warmed = False
+        while pending() and summary['rounds'] < args.rounds and time.monotonic() < deadline - launch_margin and not blocked:
             waiting = ledger.batch_files(work)
             if not waiting:
                 scoped = ledger.Review(review)
@@ -322,31 +354,41 @@ def main(argv=None) -> int:
                 waiting, pending(), attempts, args.max_attempts, state_dir)
             exhausted.update(current_exhausted)
             if not todo:
+                no_dispatchable_work = True
                 break
             summary['rounds'] += 1
             with cf.ThreadPoolExecutor(max_workers=args.parallel) as pool:
                 running = {}
                 queue = iter(todo)
                 while True:
-                    while len(running) < args.parallel and time.monotonic() < deadline - 5 and not blocked:
+                    # Warm the prompt cache with 1 request before saturating parallel slots so the
+                    # static system prefix writes once instead of N concurrent cache misses.
+                    cap = 1 if (not cache_warmed and args.parallel > 1 and len(todo) > 1) else args.parallel
+                    while len(running) < cap and time.monotonic() < deadline - launch_margin and not blocked:
                         job = next(queue, None)
                         if job is None:
                             break
                         batch, keys = job
-                        timeout = min(args.judge_timeout, max(0.1, deadline - time.monotonic() - 5))
+                        remaining = deadline - time.monotonic() - 5
+                        timeout = min(args.judge_timeout, max(1.0, remaining))
+                        budget_capped = timeout < args.judge_timeout
                         for key in keys:
                             attempts[key] = attempts.get(key, 0) + 1
                         bookkeeping.write_state(state_path, state)
-                        running[pool.submit(judge_one, batch, args.stage, args, skills, timeout)] = (batch, keys)
+                        running[pool.submit(judge_one, batch, args.stage, args, skills, timeout)] = (
+                            batch, keys, budget_capped)
                     if not running:
                         break
                     done, _ = cf.wait(running, return_when=cf.FIRST_COMPLETED)
                     for future in done:
-                        _, keys = running.pop(future)
+                        _, keys, budget_capped = running.pop(future)
                         row = future.result()
-                        if row['provider_blocked']:
-                            # A call the provider refused (usage, session or rate limit) never judged
-                            # anything: give its studies their attempt back.
+                        cache_warmed = True
+                        refund = (row['provider_blocked'] or row['context_requested']
+                                  or (row['timed_out'] and budget_capped))
+                        if refund:
+                            # Refused calls, legitimate context-expansion requests, and budget-capped
+                            # timeouts never exhausted a study's scientific attempts: give them back.
                             for key in keys:
                                 attempts[key] = max(0, attempts.get(key, 0) - 1)
                             bookkeeping.write_state(state_path, state)
@@ -379,7 +421,13 @@ def main(argv=None) -> int:
             lock.unlink(missing_ok=True)
 
     print(json.dumps(summary, indent=1))
-    return 0 if summary["done"] else 3
+    if summary["done"]:
+        return 0
+    if blocked:
+        return 5
+    if no_dispatchable_work and exhausted:
+        return 6
+    return 3
 
 
 if __name__ == "__main__":
