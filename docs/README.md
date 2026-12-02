@@ -1,4 +1,4 @@
-# Neurosynth Synthesizer
+# Synthesizer
 
 **Evidence synthesis for neuroimaging, run by your own agent.**
 

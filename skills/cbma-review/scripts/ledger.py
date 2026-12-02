@@ -2042,7 +2042,7 @@ def cmd_export(rv: Review, allow_pending: bool, include_table_only: bool) -> dic
     studyset = {"id": f"cbma_skills_{name}", "name": name, "description": rv.spec["objective"],
                 "publication": None, "doi": None, "pmid": None, "studies": studies, "protocol": protocol}
     annotation = {"id": "cbma_skills", "name": "cbma_skills_selection",
-                  "description": "Analysis selection decisions recorded by the Neurosynth Synthesizer ledger",
+                  "description": "Analysis selection decisions recorded by the Synthesizer ledger",
                   "studyset_id": studyset["id"], "note_keys": {t: "boolean" for t in targets}, "notes": notes,
                   "protocol": protocol}
     out = rv.root / "results" / "nimads"

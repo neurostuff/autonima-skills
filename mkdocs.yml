@@ -1,10 +1,10 @@
-site_name: Neurosynth Synthesizer
+site_name: Synthesizer
 site_description: Coordinate-based neuroimaging meta-analysis as a systematic review, run as agent skills
 site_url: https://neurostuff.github.io/synthesizer/
 repo_url: https://github.com/neurostuff/synthesizer
 repo_name: neurostuff/synthesizer
 edit_uri: edit/main/docs/
-copyright: Neurosynth Synthesizer contributors
+copyright: Synthesizer contributors
 
 docs_dir: docs
 # Publishes examples/ as pages and sends links that leave docs/ (the skills) to GitHub,
