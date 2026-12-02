@@ -104,7 +104,7 @@ The full table is in the
 ## The package lock
 
 `install.sh` records every installed skill, script and judge setting, and the interpreter,
-in `.compose-skills.lock`. `ledger.py status` names any file edited since. The agent is
+in `.ns-compose-skills.lock`. `ledger.py status` names any file edited since. The agent is
 told never to edit the package, and in Claude Code the installed settings deny it. A change
 to a judge's skill re-opens every decision of its stage, so finish a review on the version
 it started with.

@@ -79,7 +79,7 @@ and with autonima's NeuroStore run on the same benchmark, which read full text:
 ## Run it
 
 ```bash
-mkdir emotion_regulation && cp compose-skills/examples/emotion-regulation/review.yaml emotion_regulation/
+mkdir emotion_regulation && cp ns-compose-skills/examples/emotion-regulation/review.yaml emotion_regulation/
 ```
 
 > Use the cbma-review skill on ./emotion_regulation. Go through the review.yaml with me, then pilot.

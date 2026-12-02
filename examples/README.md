@@ -26,7 +26,7 @@ scored against NeuroMetaBench's expert meta-analyses:
 From your workspace (where you ran `install.sh`):
 
 ```bash
-mkdir emotion_regulation && cp compose-skills/examples/emotion-regulation/review.yaml emotion_regulation/
+mkdir emotion_regulation && cp ns-compose-skills/examples/emotion-regulation/review.yaml emotion_regulation/
 ```
 
 Then, in your agent:

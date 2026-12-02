@@ -1,4 +1,4 @@
-# compose-skills
+# ns-compose-skills
 
 Run a coordinate-based neuroimaging meta-analysis as a systematic review, inside the coding
 agent you already use: Claude Code, Codex, or Gemini CLI. You describe the question in a
@@ -12,7 +12,7 @@ package. 1,847 records found, 153 studies included. Its down-regulation map corr
 with an expert meta-analysis's map ([the example](../examples/emotion-regulation/)).*
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/neurostuff/compose-skills/main/install.sh | bash -s -- ~/reviews
+curl -fsSL https://raw.githubusercontent.com/neurostuff/ns-compose-skills/main/install.sh | bash -s -- ~/reviews
 ```
 
 Then start your agent in `~/reviews` and ask for a review. The **[quick start](quickstart.md)**

@@ -14,7 +14,7 @@ imagined movement against performing it.
 ## Start it
 
 ```bash
-mkdir motor_imagery && cp compose-skills/examples/motor-imagery/review.yaml motor_imagery/
+mkdir motor_imagery && cp ns-compose-skills/examples/motor-imagery/review.yaml motor_imagery/
 mkdir motor_imagery/papers
 ```
 
@@ -23,7 +23,7 @@ Put the HTML of any papers you have in `motor_imagery/papers/`, named by PMID
 check the mapping:
 
 ```bash
-.venv/bin/python compose-skills/skills/fulltext-sources/scripts/gather_fulltext.py motor_imagery --index-only
+.venv/bin/python ns-compose-skills/skills/fulltext-sources/scripts/gather_fulltext.py motor_imagery --index-only
 ```
 
 > Use the cbma-review skill on ./motor_imagery. Go through the review.yaml with me, then pilot.

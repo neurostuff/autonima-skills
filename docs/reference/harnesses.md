@@ -22,16 +22,16 @@ credentials, if those are what you have set up.
 In one line, into a new or existing workspace:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/neurostuff/compose-skills/main/install.sh | bash -s -- WORKSPACE
+curl -fsSL https://raw.githubusercontent.com/neurostuff/ns-compose-skills/main/install.sh | bash -s -- WORKSPACE
 ```
 
-Run this way, the script clones the package into `WORKSPACE/compose-skills` and runs the
+Run this way, the script clones the package into `WORKSPACE/ns-compose-skills` and runs the
 clone's own `install.sh`. A clone already there is used as it is, never updated, so a
-running review keeps its version. `COMPOSE_SKILLS_REPO` and `COMPOSE_SKILLS_REF` choose
+running review keeps its version. `NS_COMPOSE_SKILLS_REPO` and `NS_COMPOSE_SKILLS_REF` choose
 another repository or branch. From a clone, the same script runs directly:
 
 ```bash
-compose-skills/install.sh WORKSPACE [--no-env]
+ns-compose-skills/install.sh WORKSPACE [--no-env]
 ```
 
 Either way it does five things, then names the next step and the agents it found:
@@ -43,10 +43,10 @@ Either way it does five things, then names the next step and the agents it found
   `python3 -m venv` and `requirements.lock.txt`). It holds PyYAML, NiMARE 0.21.0 and the
   Elsevier XML parser.
   - `--no-env` skips it.
-  - `COMPOSE_SKILLS_GROUPS="meta"` leaves out the Elsevier parser.
+  - `NS_COMPOSE_SKILLS_GROUPS="meta"` leaves out the Elsevier parser.
 - **Edit guard:** writes `WORKSPACE/.claude/settings.json` rules that deny edits to the
   installed skills and agents.
-- **Lock:** writes `WORKSPACE/.compose-skills.lock`, recording every installed file and
+- **Lock:** writes `WORKSPACE/.ns-compose-skills.lock`, recording every installed file and
   the interpreter.
 
 Reviews go in folders inside the workspace, one per review.
