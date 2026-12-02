@@ -6,7 +6,7 @@ page. You can run each step yourself, from the workspace; the commands are below
 ## Export
 
 ```bash
-.venv/bin/python autonima-skills/skills/cbma-review/scripts/ledger.py export REVIEW
+.venv/bin/python compose-skills/skills/cbma-review/scripts/ledger.py export REVIEW
 ```
 
 This writes `results/nimads/studyset.json` and `annotation.json`, in the NiMADS format
@@ -25,7 +25,7 @@ finished studies only; say so wherever you show those maps.
 ## Meta-analysis
 
 ```bash
-.venv/bin/python autonima-skills/skills/cbma-nimare/scripts/run_meta.py REVIEW
+.venv/bin/python compose-skills/skills/cbma-nimare/scripts/run_meta.py REVIEW
 ```
 
 - **One analysis per target,** with the estimator and corrector in `review.yaml` `meta:`.
@@ -48,7 +48,7 @@ The review page's Targets tab shows both.
 ## The results page
 
 ```bash
-.venv/bin/python autonima-skills/skills/cbma-nimare/scripts/report.py REVIEW
+.venv/bin/python compose-skills/skills/cbma-nimare/scripts/report.py REVIEW
 ```
 
 `results/report.html` is one self-contained page:

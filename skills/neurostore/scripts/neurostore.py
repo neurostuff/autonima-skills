@@ -100,7 +100,7 @@ class Client:
         self.n_requests = 0
 
     def _open(self, url: str, body: Optional[bytes] = None) -> bytes:
-        headers = {"Accept": "application/json", "User-Agent": "autonima-skills"}
+        headers = {"Accept": "application/json", "User-Agent": "compose-skills"}
         if body is not None:
             headers["Content-Type"] = "application/json"
         req = urllib.request.Request(url, data=body, headers=headers)

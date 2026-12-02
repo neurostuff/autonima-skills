@@ -45,7 +45,7 @@ With `id_kind: doi` or `pmcid`, identifiers are matched to PMIDs through the sea
 **Check the mapping before a long run.** It downloads nothing:
 
 ```bash
-.venv/bin/python autonima-skills/skills/fulltext-sources/scripts/gather_fulltext.py REVIEW --index-only
+.venv/bin/python compose-skills/skills/fulltext-sources/scripts/gather_fulltext.py REVIEW --index-only
 ```
 
 It reports, per folder, the files mapped, how many of their PMIDs are in the search, and
@@ -55,7 +55,7 @@ examples of files it could not map.
 - **`auto`** recognizes PMC JATS XML, publisher HTML, Elsevier API XML and plain text.
 - **`elsevier`** is the ScienceDirect API's XML, as `elsevier_coordinate_extractor` saves
   it (`<pmid>/article.xml`). The workspace environment includes its parser unless you
-  installed with `AUTONIMA_SKILLS_GROUPS="meta"`.
+  installed with `COMPOSE_SKILLS_GROUPS="meta"`.
 
 ## What gathering does
 
@@ -103,7 +103,7 @@ cells merged), fix the source file or report it: extraction is checked against t
 so a broken grid loses points. To normalize one file for a look:
 
 ```bash
-.venv/bin/python autonima-skills/skills/fulltext-sources/scripts/docnorm.py FILE --pmid 12345678 --out /tmp/docs
+.venv/bin/python compose-skills/skills/fulltext-sources/scripts/docnorm.py FILE --pmid 12345678 --out /tmp/docs
 ```
 
 The full detail is in the [fulltext-sources skill](../../skills/fulltext-sources/SKILL.md).

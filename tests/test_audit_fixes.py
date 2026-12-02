@@ -197,7 +197,7 @@ def test_find_workspace_walks_up_nested_review_dir_and_skips_home(tmp_path, monk
     rv.mkdir(parents=True)
     assert ledger.find_workspace(rv) == ws
 
-    # Never land on $HOME/.claude/agents when no .autonima-skills.lock exists there
+    # Never land on $HOME/.claude/agents when no package lock exists there
     fake_home = tmp_path / "home"
     (fake_home / ".claude" / "agents").mkdir(parents=True)
     (fake_home / ".claude" / "agents" / "cbma-selector.md").write_text("---\neffort: medium\n---\n")

@@ -73,7 +73,7 @@ def test_status_reports_edits_made_after_install(tmp_path):
     (review / "review.yaml").write_text("objective: t\nsearch: {query: q}\nscreening:\n"
                                         "  abstract: {inclusion: [H]}\n  fulltext: {inclusion: [W]}\n")
     subprocess.run(["bash", str(pkg / "install.sh"), str(ws), "--no-env"], check=True, capture_output=True)
-    lock = json.loads((ws / ".autonima-skills.lock").read_text())
+    lock = json.loads((ws / ".compose-skills.lock").read_text())
     assert lock["python"]
     deny = json.loads((ws / ".claude" / "settings.json").read_text())["permissions"]["deny"]
     assert f"Edit(/{pkg}/skills/**)" in deny and "Edit(.claude/skills/**)" in deny

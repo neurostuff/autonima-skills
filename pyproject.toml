@@ -1,7 +1,7 @@
 # The scripts' dependencies. The skills are not an installable package; install.sh builds a
 # virtual environment in the workspace from uv.lock, so every review runs on the same versions.
 [project]
-name = "autonima-skills"
+name = "compose-skills"
 version = "0.1.0"
 description = "Coordinate-based neuroimaging meta-analysis as a systematic review, run as agent skills"
 requires-python = ">=3.10"

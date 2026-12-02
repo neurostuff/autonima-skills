@@ -81,7 +81,7 @@ changed.
 ## Checking progress
 
 ```bash
-.venv/bin/python autonima-skills/skills/cbma-review/scripts/ledger.py status emotion_regulation
+.venv/bin/python compose-skills/skills/cbma-review/scripts/ledger.py status emotion_regulation
 ```
 
 `status` reports:

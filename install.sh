@@ -1,20 +1,23 @@
 #!/usr/bin/env bash
-# Install autonima-skills into a workspace (the folder where you keep your reviews).
+# Install compose-skills into a workspace (the folder where you keep your reviews).
 #   ./install.sh [WORKSPACE] [--no-env]      (default: the current directory)
 #
-# Or in one line, without cloning first; it clones the package into WORKSPACE/autonima-skills:
-#   curl -fsSL https://raw.githubusercontent.com/neurostuff/autonima-skills/main/install.sh | bash -s -- ~/reviews
-#   (AUTONIMA_SKILLS_REPO and AUTONIMA_SKILLS_REF choose another repository or branch.)
+# Or in one line, without cloning first; it clones the package into WORKSPACE/compose-skills:
+#   curl -fsSL https://raw.githubusercontent.com/neurostuff/compose-skills/main/install.sh | bash -s -- ~/reviews
+#   (COMPOSE_SKILLS_REPO and COMPOSE_SKILLS_REF choose another repository or branch.)
 #
 # 1. Links the skills into .claude/skills (Claude Code) and .agents/skills (Codex and Gemini CLI).
 # 2. Copies the agent definitions into .claude/agents.
 # 3. Builds WORKSPACE/.venv from the package's uv.lock (uv if installed, else python3 -m venv
 #    and the pinned requirements.lock.txt), so every review runs on the tested versions and
 #    nothing is installed into the system Python. --no-env skips this and uses python3.
-#    AUTONIMA_SKILLS_GROUPS chooses the optional groups (default: "meta elsevier").
+#    COMPOSE_SKILLS_GROUPS chooses the optional groups (default: "meta elsevier").
 # 4. Writes .claude/settings.json rules that stop Claude Code from editing the installed
 #    skills and agent definitions (they are links into this package).
-# 5. Records every installed file, and the interpreter, in .autonima-skills.lock.
+# 5. Records every installed file, and the interpreter, in .compose-skills.lock.
+#
+# The package was called autonima-skills; the AUTONIMA_SKILLS_* variables still work, and an
+# existing WORKSPACE/autonima-skills clone is used as it is.
 set -euo pipefail
 src="${BASH_SOURCE[0]:-}"
 here="$( { [ -n "$src" ] && [ -f "$src" ] && cd "$(dirname "$src")" && pwd; } || true)"
@@ -32,13 +35,17 @@ ws="$(cd "$ws" && pwd)"
 # workspace first, then run its own install.sh. An existing clone is used as it is, never
 # updated behind a running review's back.
 if [ -z "$here" ] || [ ! -f "$here/skills/cbma-review/scripts/ledger.py" ]; then
-  repo="${AUTONIMA_SKILLS_REPO:-https://github.com/neurostuff/autonima-skills}"
-  clone="$ws/autonima-skills"
+  repo="${COMPOSE_SKILLS_REPO:-${AUTONIMA_SKILLS_REPO:-https://github.com/neurostuff/compose-skills}}"
+  clone="$ws/compose-skills"
+  # A clone made before the rename is reused rather than cloned again beside it.
+  if [ ! -f "$clone/install.sh" ] && [ -f "$ws/autonima-skills/skills/cbma-review/scripts/ledger.py" ]; then
+    clone="$ws/autonima-skills"
+  fi
   if [ -f "$clone/install.sh" ] && [ -f "$clone/skills/cbma-review/scripts/ledger.py" ]; then
     echo "using the existing package in $clone (to update it: git -C \"$clone\" pull)"
   else
     command -v git >/dev/null 2>&1 || { echo "install.sh: git is needed to fetch the package" >&2; exit 1; }
-    git clone --quiet --depth 1 --branch "${AUTONIMA_SKILLS_REF:-main}" "$repo" "$clone"
+    git clone --quiet --depth 1 --branch "${COMPOSE_SKILLS_REF:-${AUTONIMA_SKILLS_REF:-main}}" "$repo" "$clone"
     echo "fetched the package into $clone"
   fi
   exec bash "$clone/install.sh" "$@"
@@ -74,7 +81,7 @@ if [ "$make_env" = 1 ]; then
   env="$ws/.venv"
   if command -v uv >/dev/null 2>&1; then
     groups=()
-    for g in ${AUTONIMA_SKILLS_GROUPS-meta elsevier}; do groups+=(--group "$g"); done
+    for g in ${COMPOSE_SKILLS_GROUPS-${AUTONIMA_SKILLS_GROUPS-meta elsevier}}; do groups+=(--group "$g"); done
     UV_PROJECT_ENVIRONMENT="$env" uv sync --frozen --quiet --project "$here" "${groups[@]}"
   else
     python3 -m venv "$env"
@@ -107,7 +114,7 @@ PY
 # Record what was installed, with the interpreter. `ledger.py status` compares against it and
 # reports any later edit to the skills, scripts or judge settings.
 "$py" "$here/skills/cbma-review/scripts/ledger.py" lock "$ws" >/dev/null
-echo "recorded the installed files in $ws/.autonima-skills.lock"
+echo "recorded the installed files in $ws/.compose-skills.lock"
 echo "run the scripts with: $py"
 
 # What to do next: start a coding agent in the workspace. Judges run as sessions of the same

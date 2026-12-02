@@ -14,7 +14,7 @@ One line. It creates `~/reviews`, fetches the package into it, builds a pinned P
 environment, installs the skills for all three agents, and prints the next step:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/neurostuff/autonima-skills/main/install.sh | bash -s -- ~/reviews
+curl -fsSL https://raw.githubusercontent.com/neurostuff/compose-skills/main/install.sh | bash -s -- ~/reviews
 ```
 
 ??? note "Rather read the script first?"
@@ -22,8 +22,8 @@ curl -fsSL https://raw.githubusercontent.com/neurostuff/autonima-skills/main/ins
 
     ```bash
     mkdir -p ~/reviews && cd ~/reviews
-    git clone https://github.com/neurostuff/autonima-skills
-    autonima-skills/install.sh .
+    git clone https://github.com/neurostuff/compose-skills
+    compose-skills/install.sh .
     ```
 
     Nothing is installed into your system Python. What `install.sh` does is listed in

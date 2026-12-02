@@ -1,4 +1,4 @@
-# autonima-skills
+# compose-skills
 
 Run a coordinate-based neuroimaging meta-analysis (CBMA) as a systematic review, inside
 the coding agent you already use: Claude Code, Codex, or Gemini CLI. You describe the
@@ -28,7 +28,7 @@ r = 0.91 with an expert meta-analysis's map ([the example](examples/emotion-regu
 Install into a new folder for your reviews, in one line:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/neurostuff/autonima-skills/main/install.sh | bash -s -- ~/reviews
+curl -fsSL https://raw.githubusercontent.com/neurostuff/compose-skills/main/install.sh | bash -s -- ~/reviews
 ```
 
 Then start your agent there (`cd ~/reviews && claude`, or `codex`, or `gemini`) and ask:
@@ -56,7 +56,7 @@ in how much is fetched and read. [Choosing a mode](docs/modes.md) has the number
 
 ## Documentation
 
-The documentation is published at **[neurostuff.github.io/autonima-skills](https://neurostuff.github.io/autonima-skills/)**,
+The documentation is published at **[neurostuff.github.io/compose-skills](https://neurostuff.github.io/compose-skills/)**,
 and is also readable here, in [`docs/`](docs/README.md):
 
 | | |
@@ -146,5 +146,10 @@ publishes it to GitHub Pages (`.github/workflows/docs.yml`).
 
 ## Status
 
-Under active development. Next: reading Neurosynth Compose projects and pushing results
-back to them, and lower token use per stage.
+Under active development. Next:
+- **Neurosynth Compose integration:** a Compose project opens in your agent ("Start Review
+  with your Agent"), and its results go back to Compose;
+- lower token use per stage.
+
+The package was called autonima-skills until December 2026. Workspaces installed under that
+name keep working: their clone and lock file are still recognised.

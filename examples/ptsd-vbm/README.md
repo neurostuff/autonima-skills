@@ -53,7 +53,7 @@ maps scored r 0.85 and 0.80.
 ## Run it
 
 ```bash
-mkdir ptsd_vbm && cp autonima-skills/examples/ptsd-vbm/review.yaml ptsd_vbm/
+mkdir ptsd_vbm && cp compose-skills/examples/ptsd-vbm/review.yaml ptsd_vbm/
 ```
 
 > Use the cbma-review skill on ./ptsd_vbm. Go through the review.yaml with me, then pilot.

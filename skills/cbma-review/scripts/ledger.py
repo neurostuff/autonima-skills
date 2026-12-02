@@ -679,19 +679,19 @@ def _is_cbma_agents_dir(agents: Path, direct_parent: bool) -> bool:
         return False
     if direct_parent:
         return True
-    # Above the immediate parent, require autonima-skills files so unrelated ~/.claude/agents
-    # or repo .claude/agents folders are never mistaken for an autonima-skills workspace.
+    # Above the immediate parent, require compose-skills files so unrelated ~/.claude/agents
+    # or repo .claude/agents folders are never mistaken for a compose-skills workspace.
     return any(agents.glob("cbma-*.md")) or any(agents.glob("judge_*.json"))
 
 
 def find_workspace(review_root: Path) -> Path:
-    """Locate the workspace root holding .autonima-skills.lock or autonima-skills .claude/agents,
+    """Locate the workspace root holding the package lock or compose-skills .claude/agents,
     walking up from the review folder (supporting nested layouts like workspace/reviews/my_review)
     without falling into the user's $HOME ~/.claude/agents."""
     resolved = review_root.resolve()
     home = Path.home().resolve()
     for idx, parent in enumerate(list(resolved.parents)[:4]):
-        if (parent / ".autonima-skills.lock").exists():
+        if any((parent / name).exists() for name in (LOCK_NAME, *OLD_LOCK_NAMES)):
             return parent
         if parent == home:
             continue
@@ -1457,7 +1457,18 @@ def cmd_import_analyses(rv: Review, agent: str) -> dict:
 # Package lock: the skill and judge files a workspace was installed with
 # --------------------------------------------------------------------------- #
 
-LOCK_NAME = ".autonima-skills.lock"
+LOCK_NAME = ".compose-skills.lock"
+# Workspaces installed before the package was renamed (autonima-skills) keep their lock, which
+# is read until install.sh or `ledger.py lock` writes the new one.
+OLD_LOCK_NAMES = (".autonima-skills.lock",)
+
+
+def lock_file(workspace: Path) -> Path:
+    """The workspace's lock: the current name, else an old one, else where the current one goes."""
+    for name in (LOCK_NAME, *OLD_LOCK_NAMES):
+        if (workspace / name).exists():
+            return workspace / name
+    return workspace / LOCK_NAME
 
 
 def _tree_hashes(root: Path, prefix: str, names: str = "*") -> Dict[str, str]:
@@ -1500,6 +1511,8 @@ def cmd_lock(workspace: Path) -> dict:
     except (OSError, subprocess.CalledProcessError):
         pass                                            # not a git checkout: the file hashes still hold
     write_json(workspace / LOCK_NAME, lock)
+    for name in OLD_LOCK_NAMES:          # superseded by the lock just written
+        (workspace / name).unlink(missing_ok=True)
     return {k: v for k, v in lock.items() if k != "files"} | {"files": len(files)}
 
 
@@ -1519,7 +1532,7 @@ def cmd_check(rv: "Review", harness: str = "claude") -> dict:
         checks.append({"check": name, "ok": bool(ok), "required": required, "detail": detail})
 
     workspace = find_workspace(rv.root)
-    lock_path = workspace / LOCK_NAME
+    lock_path = lock_file(workspace)
     locked = json.loads(lock_path.read_text()).get("python") if lock_path.exists() else None
     if locked:
         add("python", Path(locked) == Path(sys.executable),
@@ -1612,7 +1625,7 @@ def package_drift(workspace: Path) -> dict:
     """Compare the installed files with the workspace's lock. Stage skills are already part of
     every decision's criteria hash; this also covers the scripts, the orchestrator and the judge
     settings, which are not."""
-    path = workspace / LOCK_NAME
+    path = lock_file(workspace)
     if not path.exists():
         return {"lock": "none", "hint": f"run install.sh, or `ledger.py lock {workspace}`"}
     lock = json.loads(path.read_text())
@@ -1759,7 +1772,7 @@ def require_protocol(rv: "Review") -> int:
 
 def _new_version(rv: "Review", versions: List[dict], kind: str, reason: Optional[str]) -> dict:
     workspace = find_workspace(rv.root)
-    lock = workspace / LOCK_NAME
+    lock = lock_file(workspace)
     package = None
     if lock.exists():
         locked = json.loads(lock.read_text())
@@ -2029,7 +2042,7 @@ def cmd_export(rv: Review, allow_pending: bool, include_table_only: bool) -> dic
     studyset = {"id": f"cbma_skills_{name}", "name": name, "description": rv.spec["objective"],
                 "publication": None, "doi": None, "pmid": None, "studies": studies, "protocol": protocol}
     annotation = {"id": "cbma_skills", "name": "cbma_skills_selection",
-                  "description": "Analysis selection decisions recorded by the autonima-skills ledger",
+                  "description": "Analysis selection decisions recorded by the compose-skills ledger",
                   "studyset_id": studyset["id"], "note_keys": {t: "boolean" for t in targets}, "notes": notes,
                   "protocol": protocol}
     out = rv.root / "results" / "nimads"
