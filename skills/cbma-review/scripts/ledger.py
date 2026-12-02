@@ -679,13 +679,13 @@ def _is_cbma_agents_dir(agents: Path, direct_parent: bool) -> bool:
         return False
     if direct_parent:
         return True
-    # Above the immediate parent, require ns-compose-skills files so unrelated ~/.claude/agents
-    # or repo .claude/agents folders are never mistaken for an ns-compose-skills workspace.
+    # Above the immediate parent, require Synthesizer files so unrelated ~/.claude/agents
+    # or repo .claude/agents folders are never mistaken for a Synthesizer workspace.
     return any(agents.glob("cbma-*.md")) or any(agents.glob("judge_*.json"))
 
 
 def find_workspace(review_root: Path) -> Path:
-    """Locate the workspace root holding the package lock or ns-compose-skills .claude/agents,
+    """Locate the workspace root holding the package lock or Synthesizer .claude/agents,
     walking up from the review folder (supporting nested layouts like workspace/reviews/my_review)
     without falling into the user's $HOME ~/.claude/agents."""
     resolved = review_root.resolve()
@@ -1457,7 +1457,7 @@ def cmd_import_analyses(rv: Review, agent: str) -> dict:
 # Package lock: the skill and judge files a workspace was installed with
 # --------------------------------------------------------------------------- #
 
-LOCK_NAME = ".ns-compose-skills.lock"
+LOCK_NAME = ".synthesizer.lock"
 # Workspaces installed before the package was renamed (autonima-skills) keep their lock, which
 # is read until install.sh or `ledger.py lock` writes the new one.
 OLD_LOCK_NAMES = (".autonima-skills.lock",)
@@ -2042,7 +2042,7 @@ def cmd_export(rv: Review, allow_pending: bool, include_table_only: bool) -> dic
     studyset = {"id": f"cbma_skills_{name}", "name": name, "description": rv.spec["objective"],
                 "publication": None, "doi": None, "pmid": None, "studies": studies, "protocol": protocol}
     annotation = {"id": "cbma_skills", "name": "cbma_skills_selection",
-                  "description": "Analysis selection decisions recorded by the ns-compose-skills ledger",
+                  "description": "Analysis selection decisions recorded by the Neurosynth Synthesizer ledger",
                   "studyset_id": studyset["id"], "note_keys": {t: "boolean" for t in targets}, "notes": notes,
                   "protocol": protocol}
     out = rv.root / "results" / "nimads"

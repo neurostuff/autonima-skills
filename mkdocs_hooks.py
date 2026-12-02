@@ -19,7 +19,7 @@ from pathlib import Path
 
 from mkdocs.structure.files import File
 
-REPO = "https://github.com/neurostuff/ns-compose-skills"
+REPO = "https://github.com/neurostuff/synthesizer"
 ROOT = Path(__file__).resolve().parent
 EXAMPLES = ROOT / "examples"
 YAML_ANCHOR = "reviewyaml"          # the slug of the "`review.yaml`" heading added to each example

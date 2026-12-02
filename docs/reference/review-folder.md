@@ -61,7 +61,7 @@ REVIEW/
 The folder is self-contained, apart from local full-text sources outside it. To archive a
 review, keep:
 - the whole folder;
-- the workspace's `.ns-compose-skills.lock`, which names the package version the review ran
+- the workspace's `.synthesizer.lock`, which names the package version the review ran
   on.
 
 `work/` can be large. Compress it rather than delete it: it holds every judge's raw

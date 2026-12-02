@@ -16,7 +16,7 @@ papers, or when you want the search to be PubMed's.
 ## Start it
 
 ```bash
-mkdir heat_pain && cp ns-compose-skills/examples/heat-pain/review.yaml heat_pain/
+mkdir heat_pain && cp synthesizer/examples/heat-pain/review.yaml heat_pain/
 ```
 
 > Use the cbma-review skill on ./heat_pain. Go through the review.yaml with me, then pilot.

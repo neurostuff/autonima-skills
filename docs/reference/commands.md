@@ -8,11 +8,11 @@ and debugging. Two of them are yours alone:
 Run every script with the workspace's interpreter, from the workspace:
 
 ```bash
-.venv/bin/python ns-compose-skills/skills/cbma-review/scripts/ledger.py status REVIEW
+.venv/bin/python synthesizer/skills/cbma-review/scripts/ledger.py status REVIEW
 ```
 
 `REVIEW` is the review folder, the one holding `review.yaml`. Every script prints `-h` help.
-Paths below are relative to `ns-compose-skills/skills/`.
+Paths below are relative to `synthesizer/skills/`.
 
 ## The order of a review
 
@@ -97,7 +97,7 @@ batch outputs not yet ingested.
 
 ### ledger.py lock
 
-`lock WORKSPACE` records the installed files and interpreter in `.ns-compose-skills.lock`.
+`lock WORKSPACE` records the installed files and interpreter in `.synthesizer.lock`.
 `install.sh` runs it. Run it yourself only to accept a package change you intended.
 
 ## cbma-review/scripts/run_stage.py
@@ -106,7 +106,7 @@ Runs one judged stage: batches, one judge per batch, ingest, retries. It is resu
 it returns at its time budget.
 
 ```bash
-.venv/bin/python ns-compose-skills/skills/cbma-review/scripts/run_stage.py REVIEW --stage fulltext --limit 8 --random
+.venv/bin/python synthesizer/skills/cbma-review/scripts/run_stage.py REVIEW --stage fulltext --limit 8 --random
 ```
 
 | Option | Default | Meaning |

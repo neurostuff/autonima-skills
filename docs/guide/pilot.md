@@ -91,7 +91,7 @@ Because the pilot has judged items, an edit is an amendment. The agent puts the 
 `review.yaml` and gives you the command, which you run in your own terminal:
 
 ```bash
-.venv/bin/python ns-compose-skills/skills/cbma-review/scripts/ledger.py amend REVIEW --reason "Accept distancing as a reappraisal strategy"
+.venv/bin/python synthesizer/skills/cbma-review/scripts/ledger.py amend REVIEW --reason "Accept distancing as a reappraisal strategy"
 ```
 
 It shows the difference and how many decisions it re-opens, and asks you to type to

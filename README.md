@@ -1,4 +1,6 @@
-# ns-compose-skills
+# Neurosynth Synthesizer
+
+**Evidence synthesis for neuroimaging, run by your own agent.**
 
 Run a coordinate-based neuroimaging meta-analysis (CBMA) as a systematic review, inside
 the coding agent you already use: Claude Code, Codex, or Gemini CLI. You describe the
@@ -28,7 +30,7 @@ r = 0.91 with an expert meta-analysis's map ([the example](examples/emotion-regu
 Install into a new folder for your reviews, in one line:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/neurostuff/ns-compose-skills/main/install.sh | bash -s -- ~/reviews
+curl -fsSL https://raw.githubusercontent.com/neurostuff/synthesizer/main/install.sh | bash -s -- ~/reviews
 ```
 
 Then start your agent there (`cd ~/reviews && claude`, or `codex`, or `gemini`) and ask:
@@ -56,7 +58,7 @@ in how much is fetched and read. [Choosing a mode](docs/modes.md) has the number
 
 ## Documentation
 
-The documentation is published at **[neurostuff.github.io/ns-compose-skills](https://neurostuff.github.io/ns-compose-skills/)**,
+The documentation is published at **[neurostuff.github.io/synthesizer](https://neurostuff.github.io/synthesizer/)**,
 and is also readable here, in [`docs/`](docs/README.md):
 
 | | |

@@ -3,7 +3,7 @@
 Most problems surface as a stage runner's report, an exit code, or a check that fails in
 `ledger.py check`. The agent is told to stop and quote the error rather than work around
 it. So when it says something "needs a fix in the package", it means that: please
-[open an issue](https://github.com/neurostuff/ns-compose-skills/issues).
+[open an issue](https://github.com/neurostuff/synthesizer/issues).
 
 ## Exit codes
 
