@@ -136,6 +136,32 @@ def included(review: Path) -> Dict[str, List[dict]]:
     return {t: sorted(rows.values(), key=lambda r: (r.get("year") or 0, r["title"] or "")) for t, rows in out.items()}
 
 
+def exclusion_reasons(rv: ledger.Review, stage: str) -> List[dict]:
+    """Why studies were excluded at a screening stage: failed criteria counts, most common first.
+
+    A study can fail more than one criterion. In combined mode (select_analyses: true), a study can
+    meet every full-text criterion yet be excluded because none of its analyses matched a target.
+    """
+    crit_texts = rv.criteria[stage]["criteria"]
+    counts: Counter = Counter()
+    no_criterion = 0
+    for rec in rv.valid_decisions(stage).values():
+        if rec.get("decision") != "exclude":
+            continue
+        failed = [k for k, v in (rec.get("criteria") or {}).items()
+                  if (k.lstrip("G")[:1] == "I" and v == "not_met") or (k.lstrip("G")[:1] == "E" and v == "met")]
+        if failed:
+            counts.update(failed)
+        else:
+            no_criterion += 1
+    rows = [{"id": k, "text": crit_texts.get(k, k), "n": n} for k, n in counts.most_common()]
+    if no_criterion:
+        label = "No eligible analysis matched a target" if stage == "fulltext" else "Excluded without a specific criterion"
+        rows.append({"id": None, "text": label, "n": no_criterion})
+    rows.sort(key=lambda r: -r["n"])
+    return rows
+
+
 def build(review: Path, map_kind: str = "corrected", template: Optional[str] = None) -> dict:
     rv = ledger.Review(review)
     status = ledger.cmd_status(rv)
@@ -174,6 +200,7 @@ def build(review: Path, map_kind: str = "corrected", template: Optional[str] = N
         "judges": {s: sorted({(a.split("/")[1] if a.count("/") >= 1 else a) for a in c}) for s, c in decisions.items() if c},
         "status": {k: status.get(k) for k in ("identification", "abstract_screening", "fulltext_retrieval",
                                                "fulltext_screening", "extraction", "selection")},
+        "exclusions": {s: exclusion_reasons(rv, s) for s in ("abstract", "fulltext")},
         "records_mode": records,
         "judged_from_record": judged_from.get(True, 0), "judged_from_article": judged_from.get(False, 0),
         "search": {k: (rv.spec.get("search") or {}).get(k) for k in ("query", "date_from", "date_to")},

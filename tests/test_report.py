@@ -81,6 +81,8 @@ def test_the_page_holds_each_maps_studies_and_only_significant_clusters(review):
     assert food["included"][0]["source"] == "neurostore"
     assert food["corrected"] and food["uncorrected"] and food["map"]["voxels"] == 2
     assert data["judges"]["abstract"] == ["m"]                          # the model, from claude-code/m/effort-low/x
+    assert data["exclusions"]["abstract"] == [{"id": "I2", "text": "Task fMRI", "n": 14}]
+    assert {r["id"]: r["n"] for r in data["exclusions"]["fulltext"]} == {"I2": 1, "E1": 1}
 
     page = report.render(data)
     assert page.startswith("<!doctype html>") and "<title>review results</title>" in page

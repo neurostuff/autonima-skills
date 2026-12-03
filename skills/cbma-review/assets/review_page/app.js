@@ -2,9 +2,21 @@
 // The review page. Everything from the review (titles, abstracts, article text, judges' reasons)
 // is untrusted text: it is only ever placed with textContent, never as HTML.
 
-const S = { token: null, ov: null, data: {}, detail: {}, ui: {}, view: 'overview', keys: {} };
-const VIEWS = [['overview', 'Overview'], ['abstract', 'Abstracts'], ['fulltext', 'Full texts'],
-               ['selection', 'Analyses'], ['targets', 'Targets'], ['findings', 'Findings']];
+const S = {
+  token: null, ov: null, report: null, data: {}, detail: {}, ui: {}, view: 'overview', keys: {},
+  mapUi: { focused: 0, visible: null, uncorr: false, customThr: null, opacity: 0.75, nv: null, loaded: [], seq: 0, nvPromise: null, tplBuf: null, mapBufs: {} },
+};
+const VIEWS = [['overview', 'Report'], ['abstract', 'Abstracts'], ['fulltext', 'Full texts'],
+               ['selection', 'Analyses'], ['targets', 'Targets'], ['findings', 'Feedback']];
+const LAYER_PALETTE = [
+  { cmap: 'warm', neg: 'winter', hex: '#f59e0b' },
+  { cmap: 'winter', neg: 'warm', hex: '#0ea5e9' },
+  { cmap: 'green', neg: 'red', hex: '#16a34a' },
+  { cmap: 'violet', neg: 'warm', hex: '#a855f7' },
+  { cmap: 'red', neg: 'winter', hex: '#ef4444' },
+  { cmap: 'cool', neg: 'warm', hex: '#ec4899' },
+];
+const ESTIMATOR_LABELS = { mkdadensity: 'MKDA density', mkdachi2: 'MKDA chi-squared', ale: 'ALE', kda: 'KDA' };
 const STAGE_NAME = { abstract: 'abstract screening', fulltext: 'full-text screening', selection: 'analysis selection' };
 const $ = (sel) => document.querySelector(sel);
 
@@ -33,6 +45,13 @@ function add(el, ...kids) {
 }
 const fmt = (n) => Number(n || 0).toLocaleString('en-US');
 const plural = (n, word, many) => `${fmt(n)} ${n === 1 ? word : (many || word + 's')}`;
+function humanize(slug) {
+  if (!slug) return '';
+  if (slug.includes(' ') || !slug.includes('_')) {
+    return slug.includes(' ') ? slug : slug.replace(/^[a-z]/, (c) => c.toUpperCase());
+  }
+  return slug.replace(/_/g, ' ').replace(/^[a-z]/, (c) => c.toUpperCase());
+}
 
 function takeToken() {
   let stored = null;
@@ -144,8 +163,8 @@ function verdictBar({ existing, criteria, texts, deciding, onSave, agreeLabel, o
   function draw() {
     const disagree = quick ? () => save('disagree') : open;
     const keys = { a: () => save('agree'), d: disagree };
-    const agreeText = agreeLabel || (outcome ? `Agree — ${outcome.agree}` : 'Agree');
-    const disagreeText = outcome ? `Disagree — ${outcome.disagree}` : 'Disagree';
+    const agreeText = agreeLabel || (outcome ? `Agree: ${outcome.agree.toLowerCase()}` : 'Agree');
+    const disagreeText = outcome ? `Disagree: ${outcome.disagree.toLowerCase()}` : 'Disagree';
     for (const k of ['Enter', 'Escape', '1', '2', '3', '4', '5', '6', '7', '8', '9']) delete S.keys[k];
     delete S.keys.Submit;
     if (!state.form) {
@@ -195,18 +214,45 @@ function verdictBar({ existing, criteria, texts, deciding, onSave, agreeLabel, o
 
 // ------------------------------------------------------------------ header
 function renderTop() {
-  const ov = S.ov;
-  const mode = ov.pilot ? `Pilot: ${ov.judged.abstract} of ${ov.records} abstracts judged` : 'Complete run';
-  set($('#top'), 
-    h('div', { class: 'top-row' },
-      h('h1', { title: ov.objective || '' }, ov.name), h('span', { class: 'chip mode' }, mode),
-      h('span', { class: 'tiny', title: 'Judged by ' + Object.entries(ov.judges).filter(([, v]) => v.length).map(([s, v]) => `${s}: ${v.map((p) => p[0]).join(', ')}`).join('; ') },
-        `protocol v${ov.protocol.version}` + (ov.protocol.amendments ? `, ${plural(ov.protocol.amendments, 'amendment')}` : '')),
-      h('span', { class: 'spacer' }),
-      h('button', { class: 'btn', title: 'How this view works', 'aria-label': 'How this view works', onclick: () => tour(S.view, true) }, '?'),
-      themeToggle(),
-      h('button', { class: 'btn', title: 'Read the decisions again, after the judges have run', onclick: reload }, 'Reload')),
-    h('nav', {}, VIEWS.map(([id, label]) => h('button', { 'aria-current': S.view === id ? 'page' : null, onclick: () => go(id) }, viewLabel(id, label)))));
+  const ov = S.ov, rep = S.report || {};
+  const mode = ov.pilot ? `Pilot: ${fmt(ov.judged.abstract)} of ${fmt(ov.records)} abstracts judged` : 'Complete run';
+  const judges = [...new Set(Object.values(ov.judges || {}).flat().map((p) => {
+    const raw = p[0] || '';
+    return raw.includes('/') ? raw.split('/')[1] : raw;
+  }).filter(Boolean))];
+  const metaItems = [
+    h('span', {}, mode),
+    h('span', {}, `Protocol v${ov.protocol.version}` + (ov.protocol.amendments ? `, ${plural(ov.protocol.amendments, 'amendment')}` : '')),
+    rep.search ? h('span', {}, rep.neurostore_search ? 'NeuroStore search' : 'PubMed search') : null,
+    judges.length ? h('span', {}, 'Judge: ' + judges.join(', ')) : null,
+  ].filter(Boolean);
+  set($('#top'),
+    h('div', { class: 'top-inner' },
+      h('div', { class: 'top-row' },
+        h('div', { class: 'top-title-block' },
+          h('h1', { title: ov.objective || '' }, humanize(ov.name)),
+          h('div', { class: 'top-meta' }, metaItems)),
+        h('div', { class: 'top-actions' },
+          rep.can_export_html ? h('button', { class: 'btn', title: 'Download a standalone shareable HTML results report', onclick: downloadHtml }, 'Export HTML') : null,
+          h('button', { class: 'btn', title: 'How this view works', 'aria-label': 'How this view works', onclick: () => tour(S.view, true) }, 'Help'),
+          themeToggle(),
+          h('button', { class: 'btn', title: 'Read the decisions again, after the judges have run', onclick: reload }, 'Reload'))),
+      h('nav', {}, VIEWS.map(([id, label]) =>
+        h('button', { 'aria-current': S.view === id ? 'page' : null, onclick: () => go(id) }, viewLabel(id, label))))));
+}
+
+async function downloadHtml() {
+  try {
+    const res = await fetch('/api/export-html', { headers: { 'X-Review-Token': S.token || '' } });
+    if (!res.ok) throw new Error('Could not export standalone report.');
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = h('a', { href: url, download: `${S.ov.name || 'review'}_report.html` });
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (e) { banner(e.message); }
 }
 
 // In a review that reads NeuroStore's records, full-text screening reads records.
@@ -231,163 +277,722 @@ function applyStoredTheme() {
 }
 function themeToggle() {
   const dark = currentTheme() === 'dark';
-  return h('button', { class: 'btn theme-toggle', title: dark ? 'Switch to light mode' : 'Switch to dark mode',
+  return h('button', { class: 'btn', title: dark ? 'Switch to light mode' : 'Switch to dark mode',
     'aria-label': dark ? 'Switch to light mode' : 'Switch to dark mode', onclick: () => {
       const next = currentTheme() === 'dark' ? 'light' : 'dark';
       document.documentElement.dataset.theme = next;
       try { localStorage.setItem('review-theme', next); } catch (e) { /* kept for this page only */ }
       renderTop();
-    } }, dark ? '☀' : '☾');
+    } }, dark ? 'Light mode' : 'Dark mode');
 }
 
 async function reload() {
   try {
     await api('reload', {});
     S.data = {}; S.detail = {};
-    S.ov = await api('overview');
+    S.mapUi.mapBufs = {};
+    const [ov, rep] = await Promise.all([api('overview'), api('report')]);
+    S.ov = ov; S.report = rep;
     S.ovStale = false;
     banner('');
     render();
   } catch (e) { banner(e.message); }
 }
 
-// ------------------------------------------------------------------ overview
-// One screen, in the order of the pipeline: what each stage kept, what decided it, what each
-// target collected. Every block opens the decisions behind it.
-function viewOverview(main) {
-  const ov = S.ov, st = ov.status;
-  const a = st.abstract_screening, r = st.fulltext_retrieval, f = st.fulltext_screening, x = st.extraction;
-  const some = (...xs) => xs.filter(Boolean);
-  // Counts are coloured by what happened to the studies: kept, dropped, or undecided.
-  const warn = (text) => ({ text: '⚠ ' + text, cls: 'flag' });
-  const kept = (text) => ({ text, cls: 'kept' }), dropped = (text) => ({ text, cls: 'dropped' }), unsure = (text) => ({ text, cls: 'unsure' });
-  const close = (stage) => ov.close[stage] && unsure(`${fmt(ov.close[stage])} borderline`);
-  const inNoMap = ov.in_no_map, noCoordinates = (x.extracted || 0) - (x.with_analyses || 0);
-  const tiles = [
-    { label: 'Abstracts', view: 'abstract', n: a.include + a.uncertain, unit: 'passed', cls: 'kept',
-      notes: some(a.uncertain && [kept(`${fmt(a.include)} included`), ', ', unsure(`${fmt(a.uncertain)} uncertain`)],
-        a.exclude && dropped(`${fmt(a.exclude)} excluded`), close('abstract'), a.pending && `${fmt(a.pending)} not judged yet`) },
-    { label: viewLabel('fulltext', 'Full texts'), view: 'fulltext', n: f.include, unit: 'included', cls: 'kept',
-      notes: some(f.exclude && dropped(`${fmt(f.exclude)} excluded`), r.unavailable && `${fmt(r.unavailable)} without ${ov.neurostore_records ? 'a record' : 'text'}`,
-        f.text_incomplete && `${fmt(f.text_incomplete)} incomplete`, close('fulltext'), f.pending && `${fmt(f.pending)} not judged yet`) },
-    { label: 'Analyses', view: 'selection', n: x.analyses, unit: 'analyses',
-      notes: some(`from ${plural(x.with_analyses, 'study', 'studies')}`,
-        noCoordinates > 0 && warn(`${plural(noCoordinates, 'study', 'studies')} without coordinates`),
-        close('selection'), x.pending && `${fmt(x.pending)} not extracted yet`) },
-    { label: 'Targets', view: 'targets', n: ov.in_map, unit: 'studies in a map', cls: 'kept',
-      notes: some(inNoMap && warn(`${plural(inNoMap, 'study', 'studies')} in no map`), plural(ov.targets.length, 'target')) },
-  ];
-  // Where to go next: in a pilot the first stage with decisions left to read, in a complete run
-  // the first stage not looked at yet.
-  const progress = (view) => (ov.lanes[view] || []).reduce((p, l) => [p[0] + l.reviewed, p[1] + l.size], [0, 0]);
-  const next = tiles.find((t) => { const [done, size] = progress(t.view); return size && (ov.pilot ? done < size : !done); });
-  const part = (n) => (n.cls ? h('span', { class: n.cls }, n.text) : n);
-  const tile = (t) => {
-    const [done, size] = progress(t.view);
-    const stale = ov.superseded[t.view];
-    return h('button', { class: 'tile' + (t === next ? ' next' : ''), onclick: () => go(t.view) },
-      h('span', { class: 'label' }, t.label),
-      h('span', { class: 'big num' }, fmt(t.n), h('span', { class: 'unit ' + (t.cls || '') }, ' ' + t.unit)),
-      h('span', { class: 'notes' }, t.notes.map((n) => h('span', {}, [n].flat().map(part)))),
-      stale ? h('span', { class: 'flag' }, `${fmt(stale)} re-opened, waiting for the judges`) : null,
-      size ? [meter(done / size), h('span', { class: 'foot' }, h('span', { class: 'tiny' }, `${fmt(done)} of ${fmt(size)} reviewed`),
-        t === next ? h('span', { class: 'go' }, done ? 'Continue ›' : 'Start here ›') : null)] : null);
-  };
-  const page = h('div', { class: 'page' }, h('div', { class: 'flow' }, tiles.map(tile)));
+// ------------------------------------------------------------------ unified report landing view
+// One landing place for both pre-results (pilot) and post-results reviews:
+// study selection PRISMA funnel (clickable into study-level audit views), audit alerts when present,
+// interactive multi-map convergence viewer when maps exist, and full method details.
+function ensureNiivue() {
+  if (window.niivue) return Promise.resolve(window.niivue);
+  if (S.mapUi.nvPromise) return S.mapUi.nvPromise;
+  S.mapUi.nvPromise = new Promise((resolve, reject) => {
+    const sc = document.createElement('script');
+    sc.src = 'https://cdn.jsdelivr.net/npm/@niivue/niivue@0.46.0/dist/niivue.umd.js';
+    sc.onload = () => resolve(window.niivue);
+    sc.onerror = () => reject(new Error('Could not load NiiVue from cdn.jsdelivr.net'));
+    document.head.appendChild(sc);
+  });
+  return S.mapUi.nvPromise;
+}
 
-  // The studies the user named: where each ended up, the ones that are not in a map first.
+async function fetchMapBuffer(path) {
+  if (path === 'template' && S.mapUi.tplBuf) return S.mapUi.tplBuf.slice(0);
+  if (S.mapUi.mapBufs[path]) return S.mapUi.mapBufs[path].slice(0);
+  const res = await fetch('/api/map/' + path, { headers: { 'X-Review-Token': S.token || '' } });
+  if (!res.ok) throw new Error(`Map fetch failed (${res.status})`);
+  const buf = await res.arrayBuffer();
+  if (path === 'template') S.mapUi.tplBuf = buf;
+  else S.mapUi.mapBufs[path] = buf;
+  return buf.slice(0);
+}
+
+function viewOverview(main) {
+  const ov = S.ov, rep = S.report || {}, st = ov.status || {};
+  const a = st.abstract_screening || {}, r = st.fulltext_retrieval || {}, f = st.fulltext_screening || {};
+  const totalRecords = ov.records || 0;
+  const totalDenom = Math.max(1, totalRecords);
+  const pctLabel = (n) => (n == null || !totalRecords ? '' : (n === totalRecords ? '100%' : `${Math.max(1, Math.round((n / totalDenom) * 100))}%`));
+
+  const progress = (view) => (ov.lanes[view] || []).reduce((p, l) => [p[0] + l.reviewed, p[1] + l.size], [0, 0]);
+  const reviewStages = ['abstract', 'fulltext', 'selection'];
+  const nextStage = reviewStages.find((v) => { const [done, size] = progress(v); return size && (ov.pilot ? done < size : !done); }) || 'abstract';
+  const nextDone = progress(nextStage)[0];
+
+  const page = h('div', { class: 'page' });
+
+  // Protocol objective & pilot notice
+  if (ov.objective || ov.pilot) {
+    add(page, h('div', { class: 'objective-lead' },
+      ov.objective ? h('p', { class: 'prose muted' }, ov.objective) : null,
+      ov.pilot ? h('div', { class: 'pilot-callout' },
+        `Pilot run (${fmt(ov.judged.abstract)} of ${fmt(ov.records)} abstracts judged). Inspect individual decisions below to record study-level feedback and refine protocol criteria before running the full review.`) : null));
+  }
+
+  // 1. Interactive PRISMA study selection funnel
+  const openCriterion = (stage, cid) => {
+    Object.assign(stageUi(stage), { criterion: cid, cur: null, only: null });
+    go(stage);
+  };
+  const reasonList = (items, denom, stage, limit = 3) => {
+    const wrap = h('div', { class: 'reason-list' });
+    const maxN = Math.max(1, denom || 1, ...items.map((x) => x.n || 0));
+    const buildRow = (item) => {
+      const fill = h('span', { class: 'reason-bar-fill' });
+      fill.style.width = `${Math.max(3, Math.round((item.n / maxN) * 100))}%`;
+      const clickable = Boolean(stage && item.id);
+      const tip = (item.id ? `${item.id}: ` : '') + item.text + (item.alone ? ` (${fmt(item.alone)} on this criterion alone)` : '');
+      return h(clickable ? 'button' : 'div', {
+        type: clickable ? 'button' : null,
+        class: 'reason-row',
+        title: tip,
+        onclick: clickable ? () => openCriterion(stage, item.id) : null,
+      },
+        h('div', { class: 'reason-text' }, item.id ? h('span', { class: 'reason-id' }, item.id) : null, item.text),
+        h('div', { class: 'reason-bar-track', 'aria-hidden': 'true' }, fill),
+        h('div', { class: 'reason-n' }, fmt(item.n)));
+    };
+    items.slice(0, limit).forEach((item) => add(wrap, buildRow(item)));
+    if (items.length > limit) {
+      const extra = items.slice(limit).map((item) => { const row = buildRow(item); row.hidden = true; return row; });
+      extra.forEach((row) => add(wrap, row));
+      let expanded = false;
+      const btn = h('button', {
+        type: 'button',
+        class: 'link-btn branch-more',
+        onclick: () => {
+          expanded = !expanded;
+          extra.forEach((row) => { row.hidden = !expanded; });
+          btn.textContent = expanded ? 'Show fewer' : `Show ${items.length - limit} more`;
+        },
+      }, `Show ${items.length - limit} more`);
+      add(wrap, btn);
+    }
+    return wrap;
+  };
+
+  const prismaRow = ({ label, n, pct, view, final, branchTitle, branchSub, reasons, denom, stage, summary }) => {
+    const fill = h('span', { class: 'funnel-fill' });
+    fill.style.width = `${n ? Math.max(3, Math.min(100, Math.round((n / totalDenom) * 100))) : 0}%`;
+    const [done, size] = view && ov.lanes[view] ? progress(view) : [0, 0];
+    const stale = view && ov.superseded[view];
+    const nodeTag = view ? 'button' : 'div';
+    const node = h(nodeTag, {
+      type: view ? 'button' : null,
+      class: 'stage-node',
+      onclick: view ? () => go(view) : null,
+    },
+      h('div', { class: 'stage-top' },
+        h('span', { class: 'stage-label' }, label),
+        pct ? h('span', { class: 'stage-pct' }, pct) : null),
+      h('div', { class: 'stage-count' }, fmt(n)),
+      h('div', { class: 'funnel-track', 'aria-hidden': 'true' }, fill),
+      size ? h('div', { class: 'stage-foot' },
+        h('span', {}, `${fmt(done)} of ${fmt(size)} reviewed`)) : null,
+      stale ? h('div', { class: 'flag' }, `${fmt(stale)} re-opened`) : null);
+
+    const body = h('div', { class: 'branch-body' });
+    if (branchTitle) {
+      add(body, h('div', { class: 'branch-head' },
+        h('span', { class: 'branch-title' }, branchTitle),
+        branchSub ? h('span', { class: 'branch-sub' }, branchSub) : null));
+    }
+    if (reasons && reasons.length) add(body, reasonList(reasons, denom, stage));
+    if (summary) add(body, h('p', { class: 'branch-summary' }, summary));
+
+    const hasBranch = Boolean(branchTitle && !final);
+    return h('div', { class: 'prisma-row' + (final ? ' final' : '') },
+      node,
+      h('div', { class: 'branch-cell', 'aria-hidden': 'true' }, hasBranch ? h('div', { class: 'branch-line' }) : null),
+      body);
+  };
+
+  const excl = rep.exclusions || {};
+  const abReasons = (excl.abstract || []).filter((item) => item.n > 0);
+  const ftReasons = (excl.fulltext || []).filter((item) => item.n > 0);
+  const rec = ov.neurostore_records;
+  const noRecReasons = rec && rec.without_record
+    ? rec.without_record.map((w) => ({ id: null, text: w.reason, n: w.studies }))
+    : [];
+  const notRetrieved = (r.unavailable || 0) + (r.not_gathered || 0);
+  const abSum = abReasons.reduce((acc, item) => acc + item.n, 0);
+  const ftSum = ftReasons.reduce((acc, item) => acc + item.n, 0);
+  const targetList = rep.targets || [];
+  const mappedSummary = targetList.length
+    ? targetList.map((t) => `${humanize(t.name)} (${fmt(t.studies)} ${t.studies === 1 ? 'study' : 'studies'})`).join(' · ')
+    : 'No meta-analysis targets defined.';
+
+  const prisma = h('div', { class: 'prisma' },
+    prismaRow({
+      label: 'Records identified', n: totalRecords, pct: pctLabel(totalRecords),
+      summary: rep.neurostore_search ? 'Retrieved from NeuroStore coordinate database.' : 'Retrieved from PubMed search query.',
+    }),
+    prismaRow({
+      label: 'Passed abstract screening', n: (a.include || 0) + (a.uncertain || 0), pct: pctLabel((a.include || 0) + (a.uncertain || 0)),
+      view: 'abstract',
+      branchTitle: `${fmt(a.exclude)} excluded at abstract screening`,
+      branchSub: abSum > (a.exclude || 0) ? 'Select a criterion to inspect its studies' : (a.uncertain ? `${fmt(a.uncertain)} passed as uncertain` : ''),
+      reasons: abReasons, denom: a.exclude || 1, stage: 'abstract',
+      summary: !abReasons.length && a.pending ? `${fmt(a.pending)} abstracts not judged yet.` : '',
+    }),
+    prismaRow({
+      label: rec ? 'With record or full text' : 'Full texts retrieved', n: (r.available || 0) + (r.incomplete || 0),
+      pct: pctLabel((r.available || 0) + (r.incomplete || 0)),
+      branchTitle: notRetrieved ? `${fmt(notRetrieved)} unavailable` : '',
+      branchSub: notRetrieved ? 'Reported as unavailable, not excluded' : '',
+      reasons: noRecReasons, denom: notRetrieved || 1,
+      summary: !notRetrieved
+        ? (rec ? 'Every abstract-passing study had a NeuroStore record or full text.' : 'Every abstract-passing study had a retrieved full text.')
+        : (!noRecReasons.length ? 'No full text available from configured sources.' : ''),
+    }),
+    prismaRow({
+      label: 'Included at full text', n: f.include || 0, pct: pctLabel(f.include || 0),
+      view: 'fulltext',
+      branchTitle: `${fmt(f.exclude)} excluded at full text` + (f.text_incomplete ? ` · ${fmt(f.text_incomplete)} incomplete` : ''),
+      branchSub: ftSum > (f.exclude || 0) ? 'Select a criterion to inspect its studies' : '',
+      reasons: ftReasons, denom: f.exclude || 1, stage: 'fulltext',
+      summary: !ftReasons.length && f.pending ? `${fmt(f.pending)} full texts not judged yet.` : '',
+    }),
+    prismaRow({
+      label: 'Included in maps', n: ov.in_map || 0, pct: pctLabel(ov.in_map || 0),
+      view: 'targets', final: true,
+      branchTitle: ov.in_no_map ? `${fmt(ov.in_no_map)} included at full text, in no map` : '',
+      summary: mappedSummary,
+    }));
+
+  const flowSec = h('section', { class: 'report-section' },
+    h('div', { class: 'section-head' },
+      h('h2', {}, 'Study selection'),
+      h('button', { type: 'button', class: 'btn', onclick: () => go(nextStage) },
+        nextDone ? 'Continue auditing decisions ›' : 'Audit decisions & give feedback ›')),
+    h('p', { class: 'section-sub' }, 'Select any stage or exclusion criterion to inspect individual studies and record feedback for the next version of this review.'),
+    prisma,
+    rec ? h('p', { class: 'prisma-note' },
+      `${plural(rec.judged_from_record, 'study was', 'studies were')} judged from NeuroStore's study record rather than the full article` +
+      (rec.judged_from_article ? `, and ${plural(rec.judged_from_article, 'study', 'studies')} from the full article where no record was available.` : '.')) : null);
+  // Post-results: Convergence maps come first so the brain results sit immediately above the fold.
+  // Pilot / pre-results: Convergence maps are omitted completely.
+  const showMaps = !ov.pilot && rep.has_maps && targetList.length > 0;
+  if (showMaps) {
+    add(page, buildMapsSection(rep));
+  }
+
+  add(page, flowSec);
+
+  // Audit checks (only shown when relevant)
   if (ov.known.length) {
     const tone = { bad: 'dropped', warn: 'unsure', ok: 'kept', wait: 'muted' };
-    const inMap = ov.known.filter((k) => k.tone === 'ok').length;
-    add(page, h('div', { class: 'card' },
-      h('div', { class: 'card-head' }, h('h2', {}, 'Studies you named'),
-        h('span', { class: 'tiny' }, `${fmt(inMap)} of ${fmt(ov.known.length)} in a map`)),
-      (() => {
-        const row = (k) => h('tr', {},
-          h('td', {}, k.view ? h('button', { class: 'btn link plain clip', title: k.title, onclick: () => follow({ view: k.view, pmid: k.pmid }) }, k.title || 'PMID ' + k.pmid)
-            : h('span', { class: 'clip', title: k.title }, k.title || 'PMID ' + k.pmid)),
-          h('td', { class: tone[k.tone] }, k.outcome),
-          h('td', { class: 'small' }, h('span', { class: 'clip', title: k.reason }, k.deciding.map((c) => [critChip(c), ' ']), k.reason)));
-        const out = ov.known.filter((k) => k.tone !== 'ok'), ok = ov.known.filter((k) => k.tone === 'ok');
-        return [out.length ? h('table', { class: 'plain named' }, out.map(row)) : null,
-          ok.length ? h('details', {}, h('summary', { class: 'small' }, `${fmt(ok.length)} in a map`), h('table', { class: 'plain named' }, ok.map(row))) : null];
-      })()));
+    const inMapCount = ov.known.filter((k) => k.tone === 'ok').length;
+    const row = (k) => h('tr', {},
+      h('td', {}, k.view ? h('button', { class: 'btn link plain clip', title: k.title, onclick: () => follow({ view: k.view, pmid: k.pmid }) }, k.title || 'PMID ' + k.pmid)
+        : h('span', { class: 'clip', title: k.title }, k.title || 'PMID ' + k.pmid)),
+      h('td', { class: tone[k.tone] }, k.outcome),
+      h('td', { class: 'small muted' }, h('span', { class: 'clip', title: k.reason }, k.deciding.map((c) => [critChip(c), ' ']), k.reason)));
+    const out = ov.known.filter((k) => k.tone !== 'ok'), ok = ov.known.filter((k) => k.tone === 'ok');
+    add(page, h('section', { class: 'report-section' },
+      h('div', { class: 'section-head' }, h('h2', {}, 'Studies you named'), h('span', { class: 'subtle num' }, `${fmt(inMapCount)} of ${fmt(ov.known.length)} in a map`)),
+      out.length ? h('table', { class: 'plain named' }, out.map(row)) : null,
+      ok.length ? h('details', {}, h('summary', { class: 'small' }, `${fmt(ok.length)} in a map`), h('table', { class: 'plain named' }, ok.map(row))) : null));
   }
-  // Patterns across the run that are worth a look; a check shows only when it fires.
+
   if (ov.checks.length) {
-    add(page, h('div', { class: 'card' }, h('h2', {}, 'Worth a look'),
-      ov.checks.map((c) => h('button', { class: 'check-row', onclick: () => follow(c.go) },
-        h('span', {}, h('span', { class: 'what' }, c.text), h('span', { class: 'small muted' }, c.detail)), h('span', { class: 'go' }, '›')))));
+    add(page, h('section', { class: 'report-section' },
+      h('h2', {}, 'Worth a look'),
+      h('div', {}, ov.checks.map((c) => h('button', { class: 'check-row', onclick: () => follow(c.go) },
+        h('span', {}, h('span', { class: 'what' }, c.text), h('span', { class: 'small muted' }, c.detail)),
+        h('span', { class: 'go' }, '›'))))));
   }
 
-  // What decided each screening stage. Bars are shares of the stage's exclusions; "alone" counts
-  // the studies no other criterion would have excluded.
-  const decided = (stage, total) => {
-    const crit = ov.criteria[stage].filter((c) => c.excluded).sort((p, q) => q.excluded - p.excluded);
-    if (!crit.length || !total) return null;
-    return h('div', { class: 'card' },
-      h('div', { class: 'card-head' }, h('h2', {}, `What decided ${STAGE_NAME[stage]}`),
-        h('span', { class: 'tiny' }, `of ${fmt(total)} excluded; a study can fail several`)),
-      crit.map((c) => h('button', { class: 'bar-row', title: `${c.id}: ${c.text}`,
-        onclick: () => { Object.assign(stageUi(stage), { criterion: c.id, cur: null, only: null }); go(stage); } },
-        h('span', { class: 'clamp2' }, critChip(c.id), ' ', c.text),
-        h('span', { class: 'n' }, fmt(c.excluded)),
-        h('span', { class: 'tiny', title: 'Excluded on this criterion alone: the studies that return if it is wrong.' }, c.alone ? `${fmt(c.alone)} alone` : ''),
-        bar(c.excluded / total, 90))));
-  };
-  add(page, h('div', { class: 'two' }, decided('abstract', a.exclude), decided('fulltext', f.exclude)));
-
-  // What decided the targets: the shared criteria once, then what each target collected.
-  const tc = ov.target_counts || [], shared = ov.shared_counts || { left_out_by: [], analyses: 0 };
-  if (tc.some((t) => t.considered)) {
-    const open = (name) => { Object.assign(targetsUi(), { cur: name, row: null }); go('targets'); };
-    const sharedCard = shared.left_out_by.length ? h('div', { class: 'card' },
-      h('div', { class: 'card-head' }, h('h2', {}, 'What decided analysis selection'),
-        h('span', { class: 'tiny' }, `of ${fmt(shared.analyses)} analyses; out of every target`)),
-      shared.left_out_by.map((c) => h('div', { class: 'bar-row', title: `${c.id}: ${c.text}` },
-        h('span', { class: 'clamp2' }, critChip(c.id), ' ', c.text),
-        h('span', { class: 'n' }, fmt(c.n)), h('span', {}), bar(c.n / shared.analyses, 90)))) : null;
-    const flagged = (n, bad, why) => [fmt(n), bad ? h('span', { class: 'flag', title: why }, ' ⚠') : null];
-    add(page, h('div', { class: 'two' }, sharedCard, h('div', { class: 'card' },
-      h('div', { class: 'card-head' }, h('h2', {}, 'What each target collected'),
-        h('span', { class: 'tiny' }, `of ${fmt(shared.analyses)} analyses`)),
-      h('div', { class: 'matrix-wrap flat' }, h('table', { class: 'plain' },
-        h('tr', {}, h('th', {}, 'Target'), h('th', { class: 'num' }, 'Studies'), h('th', { class: 'num kept' }, 'In'),
-          h('th', { class: 'num dropped', title: 'Left out by a criterion every target shares' }, 'Out, shared'),
-          h('th', { class: 'num dropped', title: 'Left out by the target\'s own criteria only' }, 'Out, own')),
-        tc.map((t) => h('tr', {}, h('td', {}, h('button', { class: 'btn link', onclick: () => open(t.name) }, breakable(t.name))),
-          h('td', { class: 'num' }, flagged(t.studies, !ov.pilot && t.studies < 17, 'Few for a coordinate-based meta-analysis: 17 or more is usual.')),
-          h('td', { class: 'num kept' }, flagged(t.analyses, !t.analyses, 'No analysis was selected for this target.')),
-          h('td', { class: 'num dropped' }, fmt(t.out_shared)), h('td', { class: 'num dropped' }, fmt(t.out_own)))))))));
+  // In pilot / pre-results mode, show target selection counts if analyses exist (no Convergence maps section).
+  if (!showMaps) {
+    const tc = ov.target_counts || [];
+    if (tc.some((t) => t.considered)) {
+      const openTarget = (name) => { Object.assign(targetsUi(), { cur: name, row: null }); go('targets'); };
+      add(page, h('section', { class: 'report-section' },
+        h('div', { class: 'section-head' },
+          h('h2', {}, 'Targets'),
+          h('button', { type: 'button', class: 'link-btn', onclick: () => go('targets') }, 'Inspect selected analyses ›')),
+        h('table', { class: 'plain' },
+          h('tr', {}, h('th', {}, 'Target'), h('th', { class: 'num' }, 'Studies'), h('th', { class: 'num' }, 'Selected analyses'),
+            h('th', { class: 'num' }, 'Left out (shared)'), h('th', { class: 'num' }, 'Left out (target)')),
+          tc.map((t) => h('tr', {},
+            h('td', {}, h('button', { class: 'btn link', onclick: () => openTarget(t.name) }, humanize(t.name))),
+            h('td', { class: 'num' }, fmt(t.studies)),
+            h('td', { class: 'num' }, fmt(t.analyses)),
+            h('td', { class: 'num muted' }, fmt(t.out_shared)),
+            h('td', { class: 'num muted' }, fmt(t.out_own)))))));
+    }
   }
 
-  const rec = ov.neurostore_records;
-  if (rec) {
-    add(page, h('div', { class: 'card' },
-      h('h3', {}, "Judged from NeuroStore's records"),
-      h('p', { class: 'small' }, `${plural(rec.judged_from_record, 'study', 'studies')} judged from NeuroStore's record of the study instead of the article` +
-        (rec.judged_from_article ? `, ${plural(rec.judged_from_article, 'study', 'studies')} from the article (no record; ${rec.fallback.join(', ')} after it)` : '') + '.'),
-      rec.without_record.length ? h('p', { class: 'small muted' }, 'Without a record: ',
-        rec.without_record.map((w, i) => [i ? '; ' : '', `${w.reason} (${plural(w.studies, 'study', 'studies')})`])) : null,
-      !rec.fallback.length && rec.without_record.length
-        ? h('p', { class: 'small muted' }, 'With no source after neurostore, these studies are unavailable, not excluded. List PMC or local folders after it to read their articles.') : null));
-  }
-  if (ov.unavailable.length) {
-    add(page, h('details', { class: 'card', id: 'unavailable' },
-      h('summary', {}, `${plural(ov.unavailable.length, 'study', 'studies')} passed abstract screening but had ${rec ? 'no NeuroStore record and no full text' : 'no full text'}`),
-      h('p', { class: 'muted small' }, 'Reported as unavailable, not excluded. Abstracts judged "include" come first: they are the likelier to belong. ' +
-        (rec ? 'To read their articles, list PMC or a local folder after the neurostore source and run retrieval again.' : 'To add a paper, put it in a local folder and run retrieval again.')),
-      h('ul', { class: 'clean small' }, ov.unavailable.map((it) => h('li', {}, it.title || '(no title)',
-        h('div', { class: 'tiny' }, it.abstract === 'uncertain' ? 'abstract uncertain · ' : '', it.no_record ? `${it.no_record} · ` : '', studyLinks(it)))))));
-  }
+  // Method & protocol tucked behind a collapsed top-level accordion
+  add(page, buildMethodSection(ov, rep));
+
   set(main, page);
+  if (showMaps) mountMapsViewer(rep);
+}
+
+function buildMapsSection(rep) {
+  const targets = rep.targets || [];
+  if (!S.mapUi.visible) S.mapUi.visible = new Set([0]);
+  if (S.mapUi.focused >= targets.length) S.mapUi.focused = 0;
+
+  return h('section', { class: 'report-section', id: 'maps-section' },
+    h('div', { class: 'section-head' },
+      h('h2', {}, 'Convergence maps'),
+      h('button', { type: 'button', class: 'link-btn', onclick: () => go('targets') }, 'Audit selected analyses ›')),
+    h('div', { class: 'map-grid' },
+      h('div', { class: 'viewer-stack', id: 'rep-viewer-stack' },
+        h('div', { class: 'viewer' },
+          h('canvas', { id: 'rep-gl' }),
+          h('div', { class: 'status', id: 'rep-status' }, 'Loading brain viewer...')),
+        h('div', { class: 'toolbar' },
+          h('div', { class: 'toolbar-row' },
+            h('div', { class: 'toolbar-group' },
+              h('div', { class: 'segmented', role: 'group', 'aria-label': 'Statistical map' },
+                h('button', { type: 'button', id: 'rep-mode-corr', 'aria-pressed': String(!S.mapUi.uncorr) }, 'FDR corrected'),
+                h('button', { type: 'button', id: 'rep-mode-uncorr', 'aria-pressed': String(S.mapUi.uncorr) }, 'Uncorrected')),
+              h('label', { class: 'slider-control', for: 'rep-thr' },
+                h('span', {}, 'Threshold z'),
+                h('input', { type: 'range', id: 'rep-thr', min: '0', max: '6', step: '0.01', value: '1.96' }),
+                h('span', { class: 'slider-val', id: 'rep-thr-v' }, '1.96')),
+              h('label', { class: 'slider-control', for: 'rep-opacity', id: 'rep-opacity-wrap', hidden: true },
+                h('span', {}, 'Opacity'),
+                h('input', { type: 'range', id: 'rep-opacity', min: '25', max: '100', step: '5', value: String(Math.round(S.mapUi.opacity * 100)) }),
+                h('span', { class: 'slider-val', id: 'rep-opacity-v' }, `${Math.round(S.mapUi.opacity * 100)}%`))),
+            h('button', { type: 'button', class: 'util-btn', id: 'rep-save-png' }, 'Save PNG')),
+          h('div', { class: 'toolbar-row' },
+            h('div', { class: 'toolbar-group' },
+              h('label', { class: 'check-control', for: 'rep-outline' }, h('input', { type: 'checkbox', id: 'rep-outline', checked: true }), ' Cluster outlines'),
+              h('label', { class: 'check-control', for: 'rep-neg' }, h('input', { type: 'checkbox', id: 'rep-neg' }), ' Negative values'),
+              h('label', { class: 'check-control', for: 'rep-xhair' }, h('input', { type: 'checkbox', id: 'rep-xhair', checked: true }), ' Crosshair')),
+            h('div', { class: 'readout', id: 'rep-readout', 'aria-live': 'polite' })))),
+      h('aside', { class: 'maps-panel', id: 'rep-maps-panel' },
+        h('div', { class: 'maps-panel-head' },
+          h('h3', {}, 'Maps'),
+          targets.length > 1 ? h('button', { type: 'button', class: 'link-btn', id: 'rep-overlay-toggle' }, 'Overlay all') : null),
+        h('div', { class: 'maps-list', id: 'rep-maps-list' }),
+        h('p', { class: 'maps-panel-foot', id: 'rep-maps-hint' },
+          targets.length > 1
+            ? 'Use checkboxes to overlay multiple maps in distinct colors. Select a map to view its cluster report and contributing studies below.'
+            : 'Select a cluster peak below to move the viewer crosshair.'))),
+    h('div', { class: 'disclosures' },
+      h('details', { class: 'disclosure', id: 'rep-cluster-disclosure' },
+        h('summary', {}, h('span', { class: 'summary-title' }, h('span', {}, 'Cluster report'), h('span', { class: 'summary-meta', id: 'rep-cluster-meta' }))),
+        h('div', { class: 'disclosure-body' },
+          h('p', { class: 'subtle' }, 'Corrected peak and subpeak MNI coordinates. Select a row to move the viewer crosshair to that peak.'),
+          h('div', { class: 'table-wrap cluster-wrap' }, h('table', { class: 'data-table', id: 'rep-clusters' })))),
+      h('details', { class: 'disclosure', id: 'rep-studies-disclosure' },
+        h('summary', {}, h('span', { class: 'summary-title' }, h('span', {}, 'Contributing studies'), h('span', { class: 'summary-meta', id: 'rep-studies-meta' }))),
+        h('div', { class: 'disclosure-body' },
+          h('div', { class: 'studies-bar' },
+            h('input', { type: 'search', class: 'search-input', id: 'rep-study-filter', placeholder: 'Filter by title, author, analysis, or PMID', 'aria-label': 'Filter contributing studies' }),
+            h('span', { class: 'subtle num', id: 'rep-study-filter-count' })),
+          h('div', { class: 'table-wrap studies-wrap' }, h('table', { class: 'data-table', id: 'rep-studies' }))))));
+}
+
+function mountMapsViewer(rep) {
+  const targets = rep.targets || [];
+  const ui = S.mapUi;
+  const byId = (id) => document.getElementById(id);
+  const pal = (i) => LAYER_PALETTE[i % LAYER_PALETTE.length];
+  const setStatus = (txt) => { const s = byId('rep-status'); if (s) { s.textContent = txt || ''; s.hidden = !txt; } };
+  const defThr = (t, ov) => {
+    if (!ui.uncorr && t.map && t.map.min_z != null) return Math.floor(t.map.min_z * 100) / 100;
+    if (!ui.uncorr && t.map && t.map.voxels === 0) return Math.max(Math.abs((ov && ov.global_min) || 0), (ov && ov.global_max) || 0, 2.58);
+    return 2.58;
+  };
+
+  function syncModeButtons() {
+    const c = byId('rep-mode-corr'), u = byId('rep-mode-uncorr');
+    if (c) c.setAttribute('aria-pressed', String(!ui.uncorr));
+    if (u) u.setAttribute('aria-pressed', String(ui.uncorr));
+  }
+
+  function renderStudies(t) {
+    const filterEl = byId('rep-study-filter'), countEl = byId('rep-study-filter-count'), tbl = byId('rep-studies');
+    if (!tbl) return;
+    const q = ((filterEl && filterEl.value) || '').trim().toLowerCase();
+    const all = (t && t.included) || [];
+    const rows = q ? all.filter((s) => [s.title, s.authors, s.journal, String(s.year || ''), String(s.pmid || ''), (s.analyses || []).join(' ')].join(' ').toLowerCase().includes(q)) : all;
+    if (countEl) countEl.textContent = q ? `Showing ${fmt(rows.length)} of ${plural(all.length, 'study', 'studies')}` : plural(all.length, 'study', 'studies');
+    const tbody = h('tbody', {}, rows.map((s) => {
+      const firstAuthor = s.authors ? s.authors.split(',')[0] + (s.authors.includes(',') ? ' et al.' : '') : '';
+      const subline = [firstAuthor, s.year, s.journal, s.source === 'neurostore' ? 'NeuroStore record' : ''].filter(Boolean).join(' · ');
+      return h('tr', {},
+        h('td', {}, h('div', { class: 'study-title' }, s.title || s.pmid), subline ? h('div', { class: 'study-meta' }, subline) : null),
+        h('td', { class: 'analyses-cell' }, (s.analyses || []).join('; ')),
+        h('td', { class: 'num' }, h('a', { href: `https://pubmed.ncbi.nlm.nih.gov/${encodeURIComponent(s.pmid)}/`, target: '_blank', rel: 'noopener noreferrer' }, s.pmid)));
+    }));
+    if (!rows.length) add(tbody, h('tr', {}, h('td', { class: 'empty', colspan: '3' }, all.length ? 'No contributing studies match this filter.' : 'No analysis was selected for this map.')));
+    set(tbl, h('thead', {}, h('tr', {}, h('th', {}, 'Study'), h('th', {}, 'Analyses included'), h('th', { class: 'num' }, 'PMID'))), tbody);
+  }
+
+  function drawFocused() {
+    const t = targets[ui.focused];
+    if (!t) return;
+    const label = humanize(t.name);
+    const nPeaks = (t.clusters || []).length;
+    const cm = byId('rep-cluster-meta'), sm = byId('rep-studies-meta'), ct = byId('rep-clusters');
+    if (cm) cm.textContent = `${label} · ${nPeaks ? plural(nPeaks, 'peak') : 'no significant clusters'}`;
+    if (sm) sm.textContent = `${label} · ${plural((t.included || []).length, 'study', 'studies')}`;
+    if (ct) {
+      const tbody = h('tbody', {});
+      if (!nPeaks) add(tbody, h('tr', {}, h('td', { class: 'empty', colspan: '4' }, t.has_corrected ? 'No cluster reaches significance after correction.' : 'No map fitted for this target.')));
+      else {
+        for (const c of t.clusters) {
+          const row = h('tr', {
+            class: 'go ' + (c.sub ? 'sub' : 'peak'),
+            tabindex: '0',
+            onclick: () => goTo(c.xyz, row, true),
+            onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); goTo(c.xyz, row, true); } },
+          },
+            h('td', { class: 'data' }, c.id),
+            h('td', { class: 'data' }, c.xyz.map((v) => Math.round(v)).join(', ')),
+            h('td', { class: 'num' }, c.peak.toFixed(2)),
+            h('td', { class: 'num' }, c.mm3 == null ? '' : fmt(c.mm3)));
+          add(tbody, row);
+        }
+      }
+      set(ct, h('thead', {}, h('tr', {}, h('th', {}, 'ID'), h('th', {}, 'MNI (x, y, z)'), h('th', { class: 'num' }, 'Peak z'), h('th', { class: 'num' }, 'Volume (mm³)'))), tbody);
+    }
+    const filterEl = byId('rep-study-filter');
+    if (filterEl) filterEl.value = '';
+    renderStudies(t);
+  }
+
+  function drawList() {
+    const list = byId('rep-maps-list');
+    if (!list) return;
+    const toggleBtn = byId('rep-overlay-toggle');
+    if (toggleBtn) {
+      const allVis = targets.every((t, i) => !(ui.uncorr ? t.has_uncorrected : t.has_corrected) || ui.visible.has(i));
+      toggleBtn.textContent = allVis ? 'Focus active only' : 'Overlay all';
+    }
+    set(list, targets.map((t, i) => {
+      const p = pal(i);
+      const hasData = Boolean(ui.uncorr ? t.has_uncorrected : t.has_corrected);
+      const isVis = ui.visible.has(i) && hasData;
+      const isFocus = i === ui.focused;
+      const cb = h('input', {
+        type: 'checkbox', checked: isVis, disabled: !hasData,
+        'aria-label': `Show ${humanize(t.name)} in brain viewer`,
+        onchange: () => {
+          if (cb.checked) { ui.visible.add(i); if (ui.visible.size === 1) ui.focused = i; }
+          else { ui.visible.delete(i); if (ui.focused === i && ui.visible.size) ui.focused = [...ui.visible][0]; }
+          drawList(); drawFocused(); syncOverlays();
+        },
+      });
+      const swatch = h('span', { class: 'swatch', 'aria-hidden': 'true' });
+      swatch.style.background = p.hex;
+      if (!isVis) swatch.style.opacity = '0.35';
+      const item = h('div', { class: 'map-item' + (isVis ? ' visible' : '') + (isFocus ? ' focused' : '') },
+        h('label', { class: 'map-toggle' }, cb, swatch),
+        h('button', {
+          type: 'button', class: 'map-select', 'aria-current': isFocus ? 'true' : null,
+          onclick: () => { ui.focused = i; if (hasData && !ui.visible.has(i)) ui.visible.add(i); drawList(); drawFocused(); syncOverlays(); },
+        },
+          h('div', { class: 'map-title-line' },
+            h('span', { class: 'map-name' }, humanize(t.name)),
+            t.map && t.map.max_z != null ? h('span', { class: 'map-peak' }, `z = ${t.map.max_z.toFixed(2)}`) : null),
+          h('div', { class: 'map-stats' }, `${plural(t.studies || 0, 'study', 'studies')} · ${plural(t.analyses || 0, 'analysis', 'analyses')}`),
+          t.map && t.map.voxels != null ? h('div', { class: 'map-stats' }, `${fmt(t.map.voxels)} sig. voxels (p < ${t.map.alpha})`) : (!hasData ? h('div', { class: 'map-stats' }, 'No map fitted') : null),
+          t.studies != null && t.studies < 17 ? h('div', { class: 'map-warn' }, 'Fewer than 17 studies: interpret with caution') : null));
+      item.style.setProperty('--layer-color', p.hex);
+      return item;
+    }));
+  }
+
+  function applySettings() {
+    const nv = ui.nv;
+    if (!nv || !ui.loaded.length) return;
+    const multi = ui.loaded.length > 1;
+    const thrEl = byId('rep-thr'), thrV = byId('rep-thr-v'), opV = byId('rep-opacity-v');
+    const sliderVal = thrEl ? Number(thrEl.value) : 2.58;
+    if (thrV) thrV.textContent = sliderVal.toFixed(2);
+    if (opV) opV.textContent = `${Math.round(ui.opacity * 100)}%`;
+    const negChecked = !!(byId('rep-neg') && byId('rep-neg').checked);
+    const outChecked = !!(byId('rep-outline') && byId('rep-outline').checked);
+    const xhChecked = !!(byId('rep-xhair') && byId('rep-xhair').checked);
+    for (const item of ui.loaded) {
+      const v = ui.customThr != null ? sliderVal : item.def;
+      item.ov.cal_min = v; item.ov.cal_max = item.top;
+      item.ov.cal_minNeg = -item.top; item.ov.cal_maxNeg = -v;
+      item.ov.colormapNegative = negChecked ? item.pal.neg : '';
+      item.ov.opacity = multi ? ui.opacity : 1;
+      item.ov.alphaThreshold = outChecked ? 5 : 0;
+    }
+    nv.overlayOutlineWidth = outChecked ? 2 : 0;
+    nv.setCrosshairWidth(xhChecked ? 1 : 0);
+    nv.setInterpolation(true);
+    nv.updateGLVolume();
+  }
+
+  let readyPromise;
+  async function goTo(xyz, row, scrollIntoView) {
+    document.querySelectorAll('#rep-clusters tr.on').forEach((r) => r.classList.remove('on'));
+    if (row) row.classList.add('on');
+    const nv = await readyPromise;
+    if (!nv || !byId('rep-gl')) return;
+    nv.scene.crosshairPos = nv.mm2frac(xyz);
+    nv.createOnLocationChange();
+    nv.drawScene();
+    if (scrollIntoView) {
+      const v = document.querySelector('#maps-section .viewer');
+      if (v) { const rc = v.getBoundingClientRect(); if (rc.top < 0 || rc.bottom > window.innerHeight) v.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
+    }
+  }
+
+  async function syncOverlays() {
+    syncModeButtons();
+    const seq = ++ui.seq;
+    const nv = await readyPromise;
+    if (!nv || seq !== ui.seq || !byId('rep-gl')) return;
+    while (nv.volumes.length > 1) nv.removeVolume(nv.volumes[nv.volumes.length - 1]);
+    ui.loaded = [];
+
+    const kind = ui.uncorr ? 'uncorrected' : 'corrected';
+    const toLoad = [...ui.visible].sort((a, b) => a - b)
+      .map((idx) => ({ idx, target: targets[idx] }))
+      .filter((x) => x.target && (ui.uncorr ? x.target.has_uncorrected : x.target.has_corrected));
+    const opWrap = byId('rep-opacity-wrap');
+    if (!toLoad.length) {
+      setStatus(ui.visible.size ? `No ${kind} map available for the selected targets.` : 'Select at least one map on the right to display it.');
+      if (opWrap) opWrap.hidden = true;
+      const rd = byId('rep-readout'); if (rd) rd.replaceChildren();
+      nv.updateGLVolume();
+      return;
+    }
+    setStatus('');
+    const multi = toLoad.length > 1;
+    if (opWrap) opWrap.hidden = !multi;
+    for (const entry of toLoad) {
+      if (seq !== ui.seq) return;
+      const p = pal(entry.idx);
+      const buf = await fetchMapBuffer(`${encodeURIComponent(entry.target.name)}/${kind}`);
+      if (seq !== ui.seq) return;
+      const showBar = !multi || entry.idx === ui.focused || (toLoad.every((x) => x.idx !== ui.focused) && entry === toLoad[0]);
+      const ov = await nv.addVolumeFromUrl({
+        url: `${entry.target.name}_${ui.uncorr ? 'z' : 'z_fdr'}.nii.gz`,
+        name: `${entry.target.name}_${ui.uncorr ? 'z' : 'z_fdr'}.nii.gz`,
+        buffer: buf, colormap: p.cmap, colormapNegative: '',
+        opacity: multi ? ui.opacity : 1, cal_min: 0, cal_max: 6, colorbarVisible: showBar,
+      });
+      if (seq !== ui.seq) return;
+      const top = Math.max(Math.abs(ov.global_min || 0), ov.global_max || 0, 2.58);
+      ui.loaded.push({ idx: entry.idx, target: entry.target, ov, pal: p, top, def: defThr(entry.target, ov) });
+    }
+    const maxTop = Math.max(...ui.loaded.map((x) => x.top), 2.58);
+    const focusItem = ui.loaded.find((x) => x.idx === ui.focused) || ui.loaded[0];
+    const thr = byId('rep-thr');
+    if (thr) { thr.max = maxTop.toFixed(2); thr.value = (ui.customThr != null ? Math.min(ui.customThr, maxTop) : focusItem.def).toFixed(2); }
+    const negEl = byId('rep-neg');
+    const hasNeg = ui.loaded.some((x) => (x.ov.global_min || 0) < 0);
+    if (negEl) { negEl.disabled = !hasNeg; if (!hasNeg) negEl.checked = false; }
+    applySettings();
+    const ft = targets[ui.focused];
+    if (ft && ft.clusters && ft.clusters.length && !ui.uncorr && ui.visible.has(ui.focused)) {
+      goTo(ft.clusters[0].xyz, document.querySelector('#rep-clusters tr.go'), false);
+    }
+  }
+
+  readyPromise = (async () => {
+    const canvas = byId('rep-gl');
+    if (!canvas) return null;
+    const probe = document.createElement('canvas');
+    if (!probe.getContext('webgl2')) {
+      setStatus('The interactive brain viewer requires WebGL 2. The cluster report and contributing studies remain available below.');
+      return null;
+    }
+    try {
+      const nvLib = await ensureNiivue();
+      const tplBuf = await fetchMapBuffer('template');
+      if (!byId('rep-gl')) return null;
+      const nv = new nvLib.Niivue({ show3Dcrosshair: true, backColor: [0.035, 0.043, 0.059, 1], isColorbar: true, crosshairColor: [0.35, 0.78, 1, 1] });
+      nv.attachToCanvas(byId('rep-gl'));
+      nv.opts.multiplanarShowRender = nvLib.SHOW_RENDER.ALWAYS;
+      nv.overlayOutlineWidth = 2;
+      nv.setSliceMM(false);
+      nv.onLocationChange = (loc) => {
+        const vals = loc && loc.values, rd = byId('rep-readout');
+        if (!vals || !vals.length || !rd) return;
+        const base = vals[1] || vals[0];
+        if (!base || !base.mm) return;
+        const [x, y, z] = base.mm;
+        const parts = [h('span', { class: 'readout-item' }, h('span', { class: 'coord-label' }, 'MNI'), `${Math.round(x)}, ${Math.round(y)}, ${Math.round(z)}`)];
+        if (ui.loaded.length === 1 && vals[1]) {
+          parts.push(h('span', { class: 'readout-item' }, h('span', { class: 'coord-label' }, 'z ='), Number(vals[1].value).toFixed(2)));
+        } else if (ui.loaded.length > 1) {
+          ui.loaded.forEach((item, k) => {
+            const v = vals[k + 1]; if (!v) return;
+            const dot = h('span', { class: 'swatch', 'aria-hidden': 'true' }); dot.style.background = item.pal.hex;
+            parts.push(h('span', { class: 'readout-item' }, dot, h('span', { class: 'coord-label' }, humanize(item.target.name)), Number(v.value).toFixed(2)));
+          });
+        }
+        set(rd, parts);
+      };
+      await nv.addVolumeFromUrl({ url: 'mni152_2mm.nii.gz', name: 'mni152_2mm.nii.gz', buffer: tplBuf, colormap: 'gray', opacity: 1, colorbarVisible: false });
+      nv.setSliceType(nv.sliceTypeMultiplanar);
+      ui.nv = nv;
+      setStatus('');
+      return nv;
+    } catch (e) {
+      setStatus('Brain viewer unavailable: ' + e.message + '. The cluster report and contributing studies remain available below.');
+      return null;
+    }
+  })();
+
+  // Bind toolbar & panel controls
+  byId('rep-mode-corr').addEventListener('click', () => { if (!ui.uncorr) return; ui.uncorr = false; ui.customThr = null; drawList(); syncOverlays(); });
+  byId('rep-mode-uncorr').addEventListener('click', () => { if (ui.uncorr) return; ui.uncorr = true; ui.customThr = null; drawList(); syncOverlays(); });
+  const ovToggle = byId('rep-overlay-toggle');
+  if (ovToggle) ovToggle.addEventListener('click', () => {
+    const allVis = targets.every((t, i) => !(ui.uncorr ? t.has_uncorrected : t.has_corrected) || ui.visible.has(i));
+    if (allVis) ui.visible = new Set([ui.focused]);
+    else targets.forEach((t, i) => { if (ui.uncorr ? t.has_uncorrected : t.has_corrected) ui.visible.add(i); });
+    drawList(); syncOverlays();
+  });
+  byId('rep-thr').addEventListener('input', () => { ui.customThr = Number(byId('rep-thr').value); applySettings(); });
+  byId('rep-opacity').addEventListener('input', () => { ui.opacity = Number(byId('rep-opacity').value) / 100; applySettings(); });
+  for (const idName of ['rep-outline', 'rep-neg', 'rep-xhair']) byId(idName).addEventListener('input', applySettings);
+  byId('rep-save-png').addEventListener('click', () => {
+    if (!ui.nv || !ui.loaded.length) return;
+    const stem = ui.loaded.length === 1 ? ui.loaded[0].target.name : `${S.ov.name || 'maps'}_overlay`;
+    const filename = `${stem}_${ui.uncorr ? 'uncorrected' : 'fdr'}.png`;
+    if (typeof ui.nv.saveScene === 'function') { ui.nv.saveScene(filename); return; }
+    ui.nv.drawScene();
+    const link = h('a', { href: byId('rep-gl').toDataURL('image/png'), download: filename });
+    link.click();
+  });
+  byId('rep-study-filter').addEventListener('input', () => renderStudies(targets[ui.focused]));
+
+  const stack = byId('rep-viewer-stack'), panel = byId('rep-maps-panel');
+  if (stack && panel && typeof ResizeObserver === 'function') {
+    const syncH = () => {
+      if (window.innerWidth > 960) { const ht = Math.round(stack.getBoundingClientRect().height); if (ht > 200) panel.style.height = ht + 'px'; }
+      else panel.style.height = '';
+    };
+    new ResizeObserver(syncH).observe(stack);
+  }
+
+  drawList();
+  drawFocused();
+  syncOverlays();
+}
+
+function buildMethodSection(ov, rep) {
+  const search = rep.search || {};
+  const range = search.date_from || search.date_to
+    ? `covering ${search.date_from || 'any start date'} to ${search.date_to || 'present'}`
+    : 'across all publication years';
+  const prose = [
+    h('p', {}, `Candidate studies were identified through a ${rep.neurostore_search ? 'NeuroStore' : 'PubMed'} search ${range}. ` +
+      `Automated judge sessions screened abstracts, then ${ov.neurostore_records ? "NeuroStore's structured study records" : 'full-text articles'}, ` +
+      'against the numbered protocol criteria below, and selected eligible analyses for each meta-analysis target. ' +
+      'Every decision records its judge model and protocol version.'),
+  ];
+  const targets = rep.targets || [];
+  const t0 = targets.find((t) => t.estimator);
+  if (t0 && t0.estimator) {
+    const estName = ESTIMATOR_LABELS[String(t0.estimator).toLowerCase()] || String(t0.estimator).toUpperCase();
+    const unknownTargets = targets.filter((t) => t.unknown_space && t.unknown_space.points_with_unknown_space);
+    const unknownNote = unknownTargets.length
+      ? ' ' + unknownTargets.map((t) => `${humanize(t.name)}: ${plural(t.unknown_space.points_with_unknown_space, 'peak')} without a stated coordinate space ${t.unknown_space.policy === 'exclude' ? 'excluded' : 'treated as MNI'}`).join('; ') + '.'
+      : '';
+    prose.push(h('p', {}, `Coordinate-based convergence maps were estimated using ${estName} with ${String(t0.corrector).toUpperCase()} multiple-comparisons correction in NiMARE.${unknownNote}`));
+  }
+
+  const critGrid = (obj) => h('div', { class: 'crit-grid' },
+    Object.entries(obj || {}).flatMap(([k, v]) => [h('span', { class: 'id' }, k), h('span', {}, v)]));
+  const crit = rep.criteria || {};
+  const selBody = h('div', { class: 'disclosure-body' });
+  if (crit.selection_global && Object.keys(crit.selection_global).length) {
+    add(selBody, h('div', {}, h('div', { class: 'crit-group-title' }, 'Shared across all targets'), critGrid(crit.selection_global)));
+  }
+  for (const [name, cMap] of Object.entries(crit.selection_targets || {})) {
+    add(selBody, h('div', {}, h('div', { class: 'crit-group-title' }, humanize(name)), critGrid(cMap)));
+  }
+
+  const disclosures = h('div', { class: 'disclosures' },
+    h('details', { class: 'disclosure' }, h('summary', {}, 'Abstract screening criteria'), h('div', { class: 'disclosure-body' }, critGrid(crit.abstract))),
+    h('details', { class: 'disclosure' }, h('summary', {}, ov.neurostore_records ? 'Full-text (record) screening criteria' : 'Full-text screening criteria'),
+      h('div', { class: 'disclosure-body' }, critGrid(crit.fulltext))),
+    h('details', { class: 'disclosure' }, h('summary', {}, 'Analysis selection criteria'), selBody));
+
+  if (rep.boilerplate) {
+    const cleanBoiler = rep.boilerplate.replace(/\\cite[pt]?\{[^}]*\}|\\citealt\{[^}]*\}/g, '').replace(/\s+([.,])/g, '$1');
+    const copyStatus = h('span', { class: 'subtle', 'aria-live': 'polite' });
+    add(disclosures, h('details', { class: 'disclosure' }, h('summary', {}, 'NiMARE analysis description'),
+      h('div', { class: 'disclosure-body' }, h('div', { class: 'boiler-wrap' },
+        h('p', { class: 'boiler' }, cleanBoiler),
+        h('div', { class: 'boiler-actions' },
+          h('button', { type: 'button', class: 'util-btn', onclick: async () => {
+            try { await navigator.clipboard.writeText(cleanBoiler); copyStatus.textContent = 'Copied to clipboard.'; }
+            catch (e) { copyStatus.textContent = 'Clipboard unavailable in this browser.'; }
+          } }, 'Copy description'), copyStatus)))));
+  }
+
+  if (ov.unavailable && ov.unavailable.length) {
+    const rec = ov.neurostore_records;
+    add(disclosures, h('details', { class: 'disclosure', id: 'unavailable' },
+      h('summary', {}, h('span', { class: 'summary-title' }, h('span', {}, 'Unavailable studies'),
+        h('span', { class: 'summary-meta' }, `${plural(ov.unavailable.length, 'study', 'studies')} without ${rec ? 'record or full text' : 'full text'}`))),
+      h('div', { class: 'disclosure-body' },
+        h('p', { class: 'subtle' }, 'Reported as unavailable, not excluded. Abstracts judged include come first. ' +
+          (rec ? 'List PMC or a local folder after the neurostore source and re-run retrieval to read their articles.' : 'Add full texts to a local folder and re-run retrieval.')),
+        h('ul', { class: 'clean small' }, ov.unavailable.map((it) => h('li', {}, it.title || '(no title)',
+          h('div', { class: 'tiny' }, it.abstract === 'uncertain' ? 'abstract uncertain · ' : '', it.no_record ? `${it.no_record} · ` : '', studyLinks(it))))))));
+  }
+
+  const methodMeta = [
+    t0 && t0.estimator ? `${ESTIMATOR_LABELS[String(t0.estimator).toLowerCase()] || String(t0.estimator).toUpperCase()} · ${String(t0.corrector).toUpperCase()}` : null,
+    `Protocol v${ov.protocol.version}`,
+    'Search query & criteria',
+  ].filter(Boolean).join(' · ');
+
+  return h('section', { class: 'report-section method-section' },
+    h('details', { class: 'disclosure method-disclosure', id: 'method-disclosure' },
+      h('summary', {},
+        h('span', { class: 'summary-title' },
+          h('span', { class: 'method-heading' }, 'Method & protocol'),
+          h('span', { class: 'summary-meta' }, methodMeta))),
+      h('div', { class: 'disclosure-body' },
+        h('div', { class: 'method-prose' }, prose),
+        search.query ? h('div', { class: 'query-block' },
+          h('span', { class: 'query-label' }, rep.neurostore_search ? 'NeuroStore search query' : 'PubMed search query'),
+          search.query) : null,
+        disclosures)));
 }
 // Open what a check or a named study points at.
 const EVERY = { known: 1e9, close: 1e9, none_selected: 1e9, selected: 1e9 };
 function follow(g) {
   if (g.anchor) {
+    const parentMethod = document.getElementById('method-disclosure');
     const el = document.getElementById(g.anchor);
-    if (el) { el.open = true; el.scrollIntoView({ block: 'start' }); }
+    if (el) {
+      if (parentMethod && parentMethod.contains(el)) parentMethod.open = true;
+      el.open = true;
+      el.scrollIntoView({ block: 'start' });
+    }
   } else if (g.view === 'targets') {
     Object.assign(targetsUi(), { cur: g.target, row: null, map: true });
     go('targets');
@@ -496,6 +1101,7 @@ async function viewStage(main, stage) {
   const cur = data.items.find((it) => it.pmid === ui.cur);
   if (!cur) { add(pane, h('div', { class: 'empty' }, 'Nothing matches this filter.')); return; }
   if (stage === 'selection') await paneSelection(pane, cur, ui); else await paneScreening(pane, stage, cur);
+  pane.scrollTop = 0;
   const active = side.querySelector('[aria-current="true"]');
   if (active) active.scrollIntoView({ block: 'nearest' });
 }
@@ -638,7 +1244,7 @@ async function paneSelection(pane, it, ui) {
   const read = h('div', { class: 'read wide' });
   add(read, h('h2', {}, it.title || '(no title)'), h('div', { class: 'meta' }, studyLinks(it)),
     !it.n_selected ? h('p', { class: 'flag' }, '⚠ Included at full text, but no analysis was selected for any target, so this study is in no map.') : null);
-  const table = h('table', { class: 'matrix' }, h('tr', {}, h('th', {}, 'Analysis'), targets.map((t) => h('th', {}, breakable(t))), h('th', {})));
+  const table = h('table', { class: 'matrix' }, h('tr', {}, h('th', {}, 'Analysis'), targets.map((t) => h('th', {}, humanize(t))), h('th', {})));
   for (const a of d.analyses) {
     const aid = a.analysis_id, row = cellsOf(aid), on = curAid === aid;
     const desc = a.description ? h('div', { class: 'desc', title: 'Select to expand', onclick: (e) => e.currentTarget.classList.toggle('open') }, a.description) : null;
@@ -788,7 +1394,7 @@ async function viewTargets(main) {
   const page = h('div', { class: 'page wide' });
   add(page, h('div', { class: 'seg', role: 'tablist' }, d.targets.map((x) =>
     h('button', { role: 'tab', 'aria-selected': String(x.name === ui.cur), onclick: () => { ui.cur = x.name; ui.row = null; render(); } },
-      x.name, h('span', { class: 'count num' }, fmt(x.analyses))))));
+      humanize(x.name), h('span', { class: 'count num' }, fmt(x.analyses))))));
 
   const m = t.map, counts = Object.fromEntries(t.left_out_by.map((c) => [c.id, c.n]));
   add(page, h('div', { class: 'target-head' },
@@ -873,9 +1479,9 @@ async function viewFindings(main) {
   const d = await api('findings');
   const page = h('div', { class: 'page' });
   const total = Object.entries(d.stages).reduce((n, [k, s]) => n + (k === 'parse_flags' ? s.length : s.reviewed), 0);
-  add(page, h('div', { class: 'card' }, h('h2', {}, 'Your findings'),
+  add(page, h('div', { class: 'card' }, h('h2', {}, 'Your audit feedback'),
     h('p', {}, total ? 'Your disagreements are grouped by the criterion you named, because a criterion is what an amendment can change. Your verdicts never change a decision themselves.'
-      : 'You have not reviewed any decision yet. Start from the Overview.'),
+      : 'You have not reviewed any decision yet. Select Audit decisions & give feedback on the Report tab, or open Abstracts, Full records, or Analyses above.'),
     h('div', { class: 'row' },
       h('button', { class: 'btn primary', onclick: finish }, 'Finish review'),
       h('button', { class: 'btn', onclick: () => copy(d.markdown) }, 'Copy the summary'),
@@ -1003,7 +1609,7 @@ async function finish() {
   try {
     const d = await api('done', {});
     S.keys = {};
-    set($('#top'), h('div', { class: 'top-row' }, h('h1', {}, S.ov.name)));
+    set($('#top'), h('div', { class: 'top-row' }, h('h1', {}, humanize(S.ov.name))));
     set($('#main'), h('div', { class: 'empty done' }, h('h2', {}, 'Review finished. You can close this tab.'),
       h('p', {}, 'Your verdicts and notes are saved, and the summary is in:'), h('p', { class: 'small' }, d.findings),
       h('p', {}, 'Go back to the agent. It has your findings and will propose criteria edits from them, or continue the run if you had none.'),
@@ -1022,12 +1628,12 @@ const SCREENING_TOUR = [
   ['.side', 'Decisions in groups', 'The judges’ decisions, grouped so the ones most worth a look come first. J and K move down and up.'],
   [['.lane-head[data-lane="close"]', '.side'], 'Borderline decisions', 'A decision is borderline when the judge left a criterion unclear, so reading it the other way would change the decision: an include resting on an unclear criterion, or an exclude on a single failed criterion with another left unclear. They come first because one reading can flip them.'],
   ['.read .decision', 'What the judge decided, and why', 'The decision, the criteria that decided it, and the judge’s reason. At full text, the quotes the judge relied on are shown in the text they read: the article, or NeuroStore’s record of the study.'],
-  ['.verdict', 'Your verdict', 'Agree, or disagree. Each button says what the decision becomes: “Disagree — include” means the study should have been included. A disagreement names the criterion the judge got wrong. Your verdicts never change a decision; they become proposed criteria edits.'],
+  ['.verdict', 'Your verdict', 'Agree, or disagree. Each button says what the decision becomes: “Disagree: include” means the study should have been included. A disagreement names the criterion the judge got wrong. Your verdicts never change a decision; they become proposed criteria edits.'],
 ];
 const TOURS = {
   overview: [
-    ['.tile', 'The stages, left to right', 'Each tile is one stage: what it kept, what it dropped, and how many decisions you have read. “Borderline” counts decisions resting on a criterion the judge left unclear, which one reading could flip. The highlighted tile is the next one to look at. Select a tile to read its decisions.'],
-    ['.card', 'What decided each stage', 'For each criterion, how many studies it excluded, and how many it excluded on its own: those come back if the criterion is wrong.'],
+    ['.prisma', 'Study selection & interactive audit', 'Each row tracks studies through the review alongside the reasons studies were excluded. Select any stage or exclusion criterion to inspect individual studies and record feedback for the next protocol version.'],
+    ['#maps-section', 'Convergence maps', 'Use the checkboxes on the right to overlay multiple maps in distinct colors, or open the Cluster report and Contributing studies accordions below.'],
   ],
   abstract: SCREENING_TOUR,
   fulltext: SCREENING_TOUR,
@@ -1042,7 +1648,7 @@ const TOURS = {
     ['.matrix.picked', 'Read down the list', 'Every analysis the target collected, with the judge’s reason. Select one that does not belong and disagree: it should be excluded.'],
   ],
   findings: [
-    ['.card', 'Your findings', 'Your disagreements, grouped by the criterion you named. Finish the review to hand them to the agent.'],
+    ['.card', 'Your audit feedback', 'Your study-level disagreements, grouped by the criterion you named. Finish the review to hand them back to the agent for the next protocol version.'],
   ],
 };
 const tourKey = (view) => (view === 'abstract' || view === 'fulltext' ? 'screening' : view);
@@ -1113,7 +1719,10 @@ async function render() {
   S.view = m && VIEWS.some(([id]) => id === m[1]) ? m[1] : 'overview';
   const main = $('#main');
   try {
-    if (S.view === 'overview' && S.ovStale) { S.ov = await api('overview'); S.ovStale = false; }
+    if (S.view === 'overview' && S.ovStale) {
+      const [ov, rep] = await Promise.all([api('overview'), api('report')]);
+      S.ov = ov; S.report = rep; S.ovStale = false;
+    }
     renderTop();
     if (S.view === 'overview') viewOverview(main);
     else if (S.view === 'targets') await viewTargets(main);
@@ -1146,7 +1755,10 @@ window.addEventListener('hashchange', () => {
       h('p', {}, 'Open the review page from the link that review_page.py opens. If the agent started it, ask it to open the page again.')));
     return;
   }
-  try { S.ov = await api('overview'); } catch (e) { banner(e.message); set($('#main'), ); return; }
-  document.title = `Review: ${S.ov.name}`;
+  try {
+    const [ov, rep] = await Promise.all([api('overview'), api('report')]);
+    S.ov = ov; S.report = rep;
+  } catch (e) { banner(e.message); set($('#main'), ); return; }
+  document.title = `${humanize(S.ov.name)} · Synthesizer`;
   render();
 })();
