@@ -1,10 +1,10 @@
-# Roboto
+# Source Serif 4 & IBM Plex Sans
 
-The review page's typeface, as in Neurosynth Compose. Bundled because the page's content security
-policy loads nothing from other hosts, so Google Fonts cannot be used.
+Bundled typefaces for the unified Synthesizer review and results page, matching the standalone
+HTML results report (`cbma-nimare/assets/report.html`). Bundled locally so the page's strict
+`font-src 'self'` content security policy loads zero external font hosts.
 
-- Source: Roboto, Copyright 2015 Google Inc., Apache License 2.0 (`LICENSE`); upstream
-  https://github.com/google/roboto (the Debian `fonts-roboto-unhinted` build).
-- Regular, Medium, Bold and Italic, subset to Latin-1 and general punctuation and converted to
-  WOFF2 with `python3 -m fontTools.subset ... --flavor=woff2`. Characters outside the subset
-  (such as ⚠ ✓ ☀) come from the system's fonts.
+- **Source Serif 4** (Medium 500, SemiBold 600): Copyright 2014–2023 Adobe (https://github.com/adobe-fonts/source-serif),
+  SIL Open Font License 1.1 (`LICENSE`), Latin WOFF2 subsets via `@fontsource/source-serif-4@5.1.1`.
+- **IBM Plex Sans** (Regular 400, Medium 500, SemiBold 600): Copyright 2017–2023 IBM Corp. (https://github.com/IBM/plex),
+  SIL Open Font License 1.1 (`LICENSE`), Latin WOFF2 subsets via `@fontsource/ibm-plex-sans@5.1.1`.

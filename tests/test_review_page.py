@@ -353,12 +353,25 @@ def test_a_complete_run_reports_only_the_checks_that_fire(review):
 
 
 def test_the_bundled_font_is_served_from_the_page_itself(server):
-    status, body, headers = call(server, "/fonts/Roboto-Regular.woff2", token=False)
-    assert status == 200 and headers["Content-Type"] == "font/woff2" and body[:4] == b"wOF2"
-    assert "font-src 'self'" in headers["Content-Security-Policy"]
+    for font in ("SourceSerif4-SemiBold.woff2", "IBMPlexSans-Regular.woff2"):
+        status, body, headers = call(server, f"/fonts/{font}", token=False)
+        assert status == 200 and headers["Content-Type"] == "font/woff2" and body[:4] == b"wOF2"
+        assert "font-src 'self'" in headers["Content-Security-Policy"]
     assert call(server, "/fonts/LICENSE", token=False)[0] == 404              # only the listed files
     css = call(server, "/app.css", token=False)[1].decode()
-    assert css.count("@font-face") == 4 and "fonts.googleapis" not in css
+    assert css.count("@font-face") == 5 and "fonts.googleapis" not in css
+
+
+def test_the_report_endpoint_serves_exclusions_and_map_availability(server):
+    assert call(server, "/api/report", token=False)[0] == 403
+    status, body, _ = call(server, "/api/report")
+    assert status == 200
+    assert body["has_maps"] is False
+    assert body["exclusions"]["abstract"] == [{"id": "I2", "text": "Task fMRI", "n": 14, "alone": 14}]
+    assert {r["id"]: r["n"] for r in body["exclusions"]["fulltext"]} == {"I2": 1, "E1": 1}
+    assert [t["name"] for t in body["targets"]] == ["food", "drug"]
+    assert call(server, "/api/map/food/corrected")[0] == 404
+    assert call(server, "/api/map/../review.yaml/corrected")[0] == 404
 
 
 def _as_records_review(review):

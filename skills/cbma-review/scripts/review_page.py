@@ -67,9 +67,21 @@ import ledger  # noqa: E402
 import pilot  # noqa: E402
 
 ASSETS = Path(__file__).resolve().parents[1] / "assets" / "review_page"
-ASSET_TYPES = {"index.html": "text/html; charset=utf-8", "app.js": "text/javascript; charset=utf-8",
-               "app.css": "text/css; charset=utf-8",
-               **{f"fonts/Roboto-{w}.woff2": "font/woff2" for w in ("Regular", "Medium", "Bold", "Italic")}}
+ASSET_TYPES = {
+    "index.html": "text/html; charset=utf-8",
+    "app.js": "text/javascript; charset=utf-8",
+    "app.css": "text/css; charset=utf-8",
+    "fonts/SourceSerif4-Medium.woff2": "font/woff2",
+    "fonts/SourceSerif4-SemiBold.woff2": "font/woff2",
+    "fonts/IBMPlexSans-Regular.woff2": "font/woff2",
+    "fonts/IBMPlexSans-Medium.woff2": "font/woff2",
+    "fonts/IBMPlexSans-SemiBold.woff2": "font/woff2",
+}
+REPORT_SCRIPT_DIR = Path(__file__).resolve().parents[2] / "cbma-nimare" / "scripts"
+MAP_FILES = {"corrected": "z_corr-FDR_method-indep.nii.gz", "uncorrected": "z.nii.gz"}
+P_CORRECTED_FILE = "p_corr-FDR_method-indep.nii.gz"
+CLUSTERS_FILE = "z_corr-FDR_method-indep_tab-clust.tsv"
+MAX_REPORT_CLUSTERS = 25
 MAX_TEXT = 600_000          # characters of a paper's text sent to the page
 MAX_TABLE_ROWS = 80
 
@@ -195,6 +207,7 @@ class Snapshot:
 
     def __init__(self, root: Path, seed: int = 0):
         self.root, self.seed = Path(root).resolve(), seed
+        self._template_bytes: Optional[bytes] = None
         self.load()
 
     # ------------------------------------------------------------------ load
@@ -759,6 +772,176 @@ class Snapshot:
             out.append({"id": lane, "label": label, "hint": hint, "size": len(rows), "reviewed": reviewed})
         return out
 
+    # ------------------------------------------------------------ report view
+    def _report_module(self):
+        """Lazily import cbma-nimare/scripts/report.py when available."""
+        if not (REPORT_SCRIPT_DIR / "report.py").exists():
+            return None
+        if str(REPORT_SCRIPT_DIR) not in sys.path:
+            sys.path.insert(0, str(REPORT_SCRIPT_DIR))
+        import report as report_mod  # noqa: E402
+        return report_mod
+
+    def _stage_exclusions(self, stage: str) -> List[dict]:
+        """Criterion-level exclusion breakdown for the PRISMA funnel, most common first."""
+        crit_texts = self.criteria[stage]["criteria"]
+        counts: Counter = Counter()
+        alone: Counter = Counter()
+        no_criterion = 0
+        for rec in self.decisions[stage].values():
+            if rec.get("decision") != "exclude":
+                continue
+            failed = [k for k, v in (rec.get("criteria") or {}).items()
+                      if (k.lstrip("G")[:1] == "I" and v == "not_met") or (k.lstrip("G")[:1] == "E" and v == "met")]
+            if failed:
+                counts.update(failed)
+                if len(failed) == 1:
+                    alone[failed[0]] += 1
+            else:
+                no_criterion += 1
+        rows = [{"id": k, "text": crit_texts.get(k, k), "n": n, "alone": alone[k]}
+                for k, n in counts.most_common()]
+        if no_criterion:
+            label = "No eligible analysis matched a target" if stage == "fulltext" else "Excluded without a specific criterion"
+            rows.append({"id": None, "text": label, "n": no_criterion, "alone": 0})
+        rows.sort(key=lambda r: -r["n"])
+        return rows
+
+    def _cluster_rows(self, path: Path) -> List[dict]:
+        if not path.exists():
+            return []
+        out = []
+        with path.open() as fh:
+            for row in csv.DictReader(fh, delimiter="\t"):
+                cid = (row.get("Cluster ID") or "").strip()
+                label = cid.split()[-1] if cid else ""
+                try:
+                    xyz = [float(row["X"]), float(row["Y"]), float(row["Z"])]
+                    peak = float(row["Peak Stat"])
+                except (KeyError, ValueError):
+                    continue
+                size = (row.get("Cluster Size (mm3)") or "").strip()
+                out.append({"id": label, "tail": "negative" if "Negative" in cid else "positive", "xyz": xyz,
+                            "peak": round(peak, 3), "mm3": int(float(size)) if size else None,
+                            "sub": not label.isdigit()})
+        return out[:MAX_REPORT_CLUSTERS]
+
+    def _map_stats(self, folder: Path, alpha: float = 0.05) -> dict:
+        z_path, p_path = folder / MAP_FILES["corrected"], folder / P_CORRECTED_FILE
+        if not z_path.exists():
+            return {}
+        try:
+            import nibabel as nib
+            import numpy as np
+        except ImportError:
+            rows = self._cluster_rows(folder / CLUSTERS_FILE)
+            return {"max_z": max((r["peak"] for r in rows), default=None), "alpha": alpha}
+        z = np.asarray(nib.load(str(z_path)).dataobj, dtype=float)
+        if p_path.exists():
+            p = np.asarray(nib.load(str(p_path)).dataobj, dtype=float)
+            sig = (p > 0) & (p < alpha) & (z > 0)
+        else:
+            sig = z > 1.96
+        vals = z[sig]
+        return {"voxels": int(sig.sum()), "alpha": alpha,
+                "min_z": round(float(vals.min()), 3) if vals.size else None,
+                "max_z": round(float(z.max()), 3) if z.size else None,
+                "negative_voxels": int((z < 0).sum())}
+
+    def report_view(self) -> dict:
+        """Data for the unified Summary / Report landing view: PRISMA exclusions, maps, method."""
+        rv = self.rv
+        meta_root = self.root / "results" / "meta"
+        report_mod = self._report_module()
+        studies_by_target = report_mod.included(self.root) if report_mod else {}
+        if not studies_by_target:
+            # Fall back to live selection decisions so pre-export reviews still list contributing studies.
+            tv = self.targets_view()
+            for t in tv["targets"]:
+                rows = []
+                for s in t["by_study"]:
+                    rec = rv.records.get(s["pmid"], {})
+                    rows.append({
+                        "pmid": s["pmid"], "title": s.get("title") or rec.get("title"),
+                        "year": s.get("year") or rec.get("year"), "authors": rec.get("authors"),
+                        "journal": rec.get("journal"),
+                        "source": rv.fulltext_index.get(s["pmid"], {}).get("source"),
+                        "analyses": [a.get("name") or a["analysis_id"] for a in s["analyses"]],
+                    })
+                studies_by_target[t["name"]] = sorted(rows, key=lambda r: (r.get("year") or 0, r.get("title") or ""))
+
+        targets = []
+        boilerplate = None
+        for name in self.targets:
+            folder = meta_root / name
+            summary = json.loads((folder / "summary.json").read_text()) if (folder / "summary.json").exists() else {}
+            stats = self._map_stats(folder)
+            if boilerplate is None and (folder / "boilerplate.txt").exists():
+                boilerplate = (folder / "boilerplate.txt").read_text().strip()
+            all_clusters = self._cluster_rows(folder / CLUSTERS_FILE)
+            sig_clusters = ([c for c in all_clusters if stats.get("min_z") is not None and abs(c["peak"]) >= stats["min_z"]]
+                            if stats.get("min_z") is not None else all_clusters)
+            inc = studies_by_target.get(name, [])
+            targets.append({
+                "name": name,
+                "studies": summary.get("studies") if summary.get("studies") is not None else len(inc),
+                "analyses": summary.get("analyses") if summary.get("analyses") is not None else sum(len(s["analyses"]) for s in inc),
+                "estimator": summary.get("estimator"), "corrector": summary.get("corrector"),
+                "unknown_space": summary.get("unknown_space") or {},
+                "map": stats, "clusters": sig_clusters, "included": inc,
+                "has_corrected": (folder / MAP_FILES["corrected"]).exists(),
+                "has_uncorrected": (folder / MAP_FILES["uncorrected"]).exists(),
+            })
+        search = rv.spec.get("search") or {}
+        has_maps = any(t["has_corrected"] or t["has_uncorrected"] for t in targets)
+        return {
+            "has_maps": has_maps,
+            "exclusions": {s: self._stage_exclusions(s) for s in ("abstract", "fulltext")},
+            "search": {k: search.get(k) for k in ("query", "date_from", "date_to")},
+            "neurostore_search": "neurostore" in search,
+            "criteria": {
+                "abstract": self.criteria["abstract"]["criteria"],
+                "fulltext": self.criteria["fulltext"]["criteria"],
+                "selection_global": self.criteria["selection"]["criteria"],
+                "selection_targets": {t: v["criteria"] for t, v in self.criteria["selection"]["payload"]["targets"].items()},
+            },
+            "targets": targets,
+            "boilerplate": boilerplate,
+            "can_export_html": has_maps and ((self.root / "results" / "report.html").exists() or report_mod is not None),
+        }
+
+    def map_bytes(self, target: str, kind: str) -> Optional[bytes]:
+        if target not in self.targets or kind not in MAP_FILES:
+            return None
+        path = self.root / "results" / "meta" / target / MAP_FILES[kind]
+        return path.read_bytes() if path.exists() else None
+
+    def template_bytes(self) -> Optional[bytes]:
+        if self._template_bytes is not None:
+            return self._template_bytes
+        try:
+            import base64
+            report_mod = self._report_module()
+            if report_mod is not None:
+                self._template_bytes = base64.b64decode(report_mod.template_b64())
+                return self._template_bytes
+        except Exception:
+            return None
+        return None
+
+    def export_html_bytes(self) -> Optional[bytes]:
+        existing = self.root / "results" / "report.html"
+        if existing.exists():
+            return existing.read_bytes()
+        report_mod = self._report_module()
+        if report_mod is None:
+            return None
+        try:
+            data = report_mod.build(self.root)
+            return report_mod.render(data, artifact=False).encode("utf-8")
+        except Exception:
+            return None
+
     # ----------------------------------------------------------- parse flags
     def parse_view(self, pmid: str) -> dict:
         """Who parsed a study's analyses, its current flag, and whether a reparse could read its article."""
@@ -944,7 +1127,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Content-Security-Policy",
-                         "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; "
+                         "default-src 'none'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self'; "
+                         "font-src 'self'; img-src 'self' data: blob:; connect-src 'self' blob:; "
                          "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
         self.end_headers()
         self.wfile.write(body)
@@ -981,6 +1165,26 @@ class Handler(BaseHTTPRequestHandler):
             with self.server.lock:
                 if parts == ["overview"]:
                     self._json(snap.overview())
+                elif parts == ["report"]:
+                    self._json(snap.report_view())
+                elif parts == ["map", "template"]:
+                    raw = snap.template_bytes()
+                    if raw is None:
+                        self._json({"error": "template unavailable"}, 404)
+                    else:
+                        self._send(200, raw, "application/octet-stream")
+                elif len(parts) == 3 and parts[0] == "map":
+                    raw = snap.map_bytes(parts[1], parts[2])
+                    if raw is None:
+                        self._json({"error": "map not found"}, 404)
+                    else:
+                        self._send(200, raw, "application/octet-stream")
+                elif parts == ["export-html"]:
+                    raw = snap.export_html_bytes()
+                    if raw is None:
+                        self._json({"error": "report export unavailable"}, 404)
+                    else:
+                        self._send(200, raw, "text/html; charset=utf-8")
                 elif parts[0] == "stage" and len(parts) == 2 and parts[1] in pilot.STAGES:
                     self._json({"items": snap.with_verdicts(parts[1]), "lanes": snap.lane_counts(parts[1]),
                                 "criteria": snap.criterion_texts(parts[1]), "targets": snap.targets})
