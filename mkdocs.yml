@@ -1,0 +1,93 @@
+site_name: Synthesizer
+site_description: Coordinate-based neuroimaging meta-analysis as a systematic review, run as agent skills
+site_url: https://neurostuff.github.io/synthesizer/
+repo_url: https://github.com/neurostuff/synthesizer
+repo_name: neurostuff/synthesizer
+edit_uri: edit/main/docs/
+copyright: Synthesizer contributors
+
+docs_dir: docs
+# Publishes examples/ as pages and sends links that leave docs/ (the skills) to GitHub,
+# so the same Markdown reads correctly on GitHub and on the site.
+hooks:
+  - mkdocs_hooks.py
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - navigation.footer
+    - navigation.top
+    - navigation.indexes
+    - toc.follow
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.action.edit
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  icon:
+    repo: fontawesome/brands/github
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.superfences
+  - pymdownx.details
+  - pymdownx.tabbed:
+      alternate_style: true
+  - md_in_html
+
+validation:
+  nav:
+    omitted_files: warn
+    not_found: warn
+  links:
+    not_found: warn
+    anchors: warn
+    absolute_links: warn
+    unrecognized_links: warn
+
+nav:
+  - Home: README.md
+  - Quick start: quickstart.md
+  - Choosing a mode: modes.md
+  - How it works: how-it-works.md
+  - User guide:
+      - Planning a review: guide/planning.md
+      - Pilot and review page: guide/pilot.md
+      - Running a review: guide/running.md
+      - NeuroStore: guide/neurostore.md
+      - Full text: guide/full-text.md
+      - Results: guide/results.md
+  - Reference:
+      - review.yaml: reference/review-yaml.md
+      - Commands: reference/commands.md
+      - The review folder: reference/review-folder.md
+      - Harnesses and judges: reference/harnesses.md
+      - Troubleshooting: reference/troubleshooting.md
+  - Examples:
+      - examples/index.md
+      - Emotion regulation: examples/emotion-regulation/index.md
+      - Gray matter in PTSD: examples/ptsd-vbm/index.md
+      - Motor imagery: examples/motor-imagery/index.md
+      - Experimental heat pain: examples/heat-pain/index.md

@@ -1,45 +1,64 @@
 # A starting point. Copy to REVIEW/review.yaml and edit with the user.
-name: wm_schizophrenia
+# The default mode: NeuroStore search, NeuroStore's coordinates, and judges reading
+# NeuroStore's record of each study instead of its article, in one pass per study
+# (combined mode, screening.fulltext.select_analyses). It is a real review's protocol.
+# The other modes:
+# - NeuroStore with full text: fulltext.sources lists pmc (and local folders) instead of
+#   neurostore, and select_analyses is left out.
+# - PubMed: no search.neurostore, an imaging clause in the query, fulltext.sources as above,
+#   and extraction.neurostore: {fallback: judged} (or no extraction.neurostore at all).
+# The package's examples/ folder has a complete file for each.
+name: emotion_regulation
 objective: >
-  Identify task-based fMRI studies of working memory in adults with schizophrenia
-  that report whole-brain activation coordinates, for a coordinate-based
-  meta-analysis of patient-control differences.
+  Identify task-based neuroimaging studies in which participants (healthy or
+  clinical) are instructed to regulate their emotions, and that report
+  whole-brain activation coordinates, for coordinate-based meta-analyses of
+  down-regulation, up-regulation and maintenance of emotion.
 
 judges:
   harness: claude
   model: claude-sonnet-5-5
 
 search:
+  # Topic terms only: NeuroStore indexes neuroimaging studies, so no fMRI or PET clause.
   query: >-
-    (schizophreni*[tiab]) AND ("working memory"[tiab] OR n-back[tiab] OR "sternberg"[tiab])
-    AND (fMRI[tiab] OR "functional magnetic resonance"[tiab] OR "functional MRI"[tiab])
+    ("emotion regulation"[tiab] OR "emotional regulation"[tiab] OR "regulation of emotion"[tiab]
+    OR "cognitive reappraisal"[tiab] OR "emotion reappraisal"[tiab] OR "reappraisal"[tiab]
+    OR "expressive suppression"[tiab] OR "emotion suppression"[tiab]
+    OR "regulate emotion"[tiab] OR "regulating emotion"[tiab] OR "regulate their emotion"[tiab]
+    OR "up-regulation of emotion"[tiab] OR "down-regulation of emotion"[tiab]
+    OR "upregulation of emotion"[tiab] OR "downregulation of emotion"[tiab])
+  neurostore:
+    search_full_text: false
+    data_type: coordinate
 
 screening:
   abstract:
     inclusion:
-      - Human participants with schizophrenia or schizoaffective disorder
-      - Task-based functional neuroimaging (fMRI)
-      - A working-memory task
+      - Human participants
+      - A task in which participants are instructed to regulate, or to maintain, their emotional response
+      - Functional MRI (fMRI) of brain activation
     exclusion:
       - Review, meta-analysis, commentary, editorial or protocol without new data
       - Animal study
   fulltext:
     inclusion:
-      - Adults (18+) with a DSM or ICD diagnosis of schizophrenia or schizoaffective disorder
-      - A healthy control group scanned with the same task
-      - A working-memory task during fMRI
-      - Whole-brain results reported as stereotaxic peak coordinates (MNI or Talairach)
+      - Human participants, healthy or clinical, any age
+      - A task in which participants are instructed to regulate (decrease or increase) or to maintain their emotional response to emotional stimuli
+      - Task-based fMRI (not PET or other modalities)
+      - Whole-brain activation results reported as stereotaxic peak coordinates
     exclusion:
       - Results reported only for regions of interest, with no whole-brain coordinates
       - Review, meta-analysis or reanalysis of previously published data only
+      - Empathy or perspective-taking study in which participants take a self- or other-oriented perspective toward a depicted person, with no instruction to amplify or dampen their own emotional response
+      - PET or other non-fMRI modality
+    select_analyses: true
 
 fulltext:
   sources:
-    # - type: neurostore       # NeuroStore route only: judges read NeuroStore's record of each study
-    #                          # instead of its article (needs extraction.neurostore); see the
-    #                          # neurostore skill. Sources after it serve studies without a record.
-    - type: pmc
-    # - type: local
+    - type: neurostore
+    # - type: pmc               # uncomment to read the articles of studies without a record
+    # - type: local             # and any folders of downloaded papers
     #   name: publisher_html
     #   path: /data/publisher_html
     #   pattern: "**/*.html"
@@ -47,7 +66,7 @@ fulltext:
     #   id_kind: pmid
 
 extraction:
-  drop_unverified: true
+  neurostore: {}
 
 selection:
   global:
@@ -55,18 +74,35 @@ selection:
       - Whole-brain analysis (not restricted to a region of interest)
     exclusion:
       - Conjunction analysis
-      - Correlation with a behavioural or clinical covariate
+      - Region-of-interest or small-volume-corrected analysis
+      - Between-group contrast (for example patients versus controls)
+      - Contrast from an empathy or perspective-taking task with no instruction to amplify or dampen one's own emotional response
+      - Correlation with a behavioural, clinical or other covariate
+      - Connectivity or other non-activation maps
   targets:
-    - name: patients_gt_controls
-      description: Working-memory activation greater in patients than controls
+    - name: down_regulation
+      description: Activation when participants decrease their emotional response using reappraisal, compared with a baseline condition
       inclusion:
-        - Between-group contrast with patients greater than controls
-        - The contrast involves a working-memory condition (task > baseline or load effect)
-    - name: controls_gt_patients
-      description: Working-memory activation greater in controls than patients
+        - Contrast of instructed down-regulation (decrease) against a non-regulation baseline such as view, maintain or permit
+        - The regulation strategy is reappraisal
+      exclusion:
+        - Strategies other than reappraisal (suppression, distraction, distancing not framed as reappraisal)
+        - Passive emotional reactivity contrasts with no regulation instruction (for example negative > neutral viewing)
+        - Distraction or attention-deployment tasks with no instruction to change emotion
+    - name: up_regulation
+      description: Activation when participants increase their emotional response using reappraisal, compared with a baseline condition
       inclusion:
-        - Between-group contrast with controls greater than patients
-        - The contrast involves a working-memory condition (task > baseline or load effect)
+        - Contrast of instructed up-regulation (increase, enhance, amplify) against a non-regulation baseline such as view, maintain or permit
+        - The regulation strategy is reappraisal
+      exclusion:
+        - Strategies other than reappraisal
+        - Passive emotional reactivity contrasts with no regulation instruction
+    - name: maintain
+      description: Activation when participants are instructed to maintain or simply experience their emotional response, compared with a baseline
+      inclusion:
+        - Contrast of an instructed maintain, view or permit-emotion condition against a neutral or other baseline within a regulation paradigm
+      exclusion:
+        - Contrasts of regulation (up or down) against maintain, which belong to the regulation targets
 
 meta:
   estimator: mkdadensity

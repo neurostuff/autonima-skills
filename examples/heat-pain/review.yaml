@@ -1,0 +1,69 @@
+# PubMed with NeuroStore's coordinates: a PubMed search, every candidate's full text from PubMed Central, and
+# NeuroStore's coordinates where it has the study, with judges extracting the rest from the
+# papers' tables. See README.md beside this file.
+name: heat_pain
+objective: >
+  Identify fMRI or PET studies of experimentally applied painful heat in healthy adults that
+  report whole-brain activation coordinates, for a coordinate-based meta-analysis of the
+  brain's response to painful heat.
+
+judges:
+  harness: claude
+  model: claude-sonnet-5-5
+
+search:
+  # A PubMed query keeps its imaging clause.
+  query: >-
+    ("heat pain"[tiab] OR "thermal pain"[tiab] OR "noxious heat"[tiab] OR "painful heat"[tiab]
+    OR "noxious thermal"[tiab]) AND (fMRI[tiab] OR "functional magnetic resonance"[tiab]
+    OR "functional MRI"[tiab] OR PET[tiab] OR "positron emission"[tiab])
+    AND humans[mh]
+
+screening:
+  abstract:
+    inclusion:
+      - Human participants
+      - Painful heat applied experimentally
+      - Functional neuroimaging (fMRI or PET) during stimulation
+    exclusion:
+      - Review, meta-analysis, commentary, editorial or protocol without new data
+  fulltext:
+    inclusion:
+      - Healthy adults (18+), or a healthy group whose results are reported on their own
+      - Painful heat applied to the skin during scanning
+      - Whole-brain results reported as stereotaxic peak coordinates (MNI or Talairach)
+    exclusion:
+      - Results reported only for regions of interest
+      - Reanalysis of previously published data only
+
+fulltext:
+  sources:
+    - type: pmc
+
+extraction:
+  drop_unverified: true
+  neurostore:
+    fallback: judged            # judges extract only the studies NeuroStore has nothing for
+
+selection:
+  global:
+    inclusion:
+      - Whole-brain analysis (not restricted to a region of interest)
+    exclusion:
+      - Conjunction analysis
+      - Correlation with pain ratings or another covariate
+      - Functional connectivity (psychophysiological interaction or seed-based)
+  instructions: >
+    Placebo, expectation, attention and drug effects on pain are modulations of pain, not
+    the response to it: contrasts between two painful conditions belong to no target.
+  targets:
+    - name: heat_pain_gt_control
+      description: Painful heat greater than rest or non-painful warmth
+      inclusion:
+        - Painful heat greater than rest, baseline, or non-painful warm stimulation
+      exclusion:
+        - A contrast between two painful conditions
+
+meta:
+  estimator: mkdadensity
+  corrector: fdr

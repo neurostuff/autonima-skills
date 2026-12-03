@@ -242,7 +242,7 @@ pytz==2026.6 ; python_full_version < '3.11'
     # via pandas
 pyyaml==6.0.3
     # via
-    #   autonima-skills
+    #   neurosynth-synthesizer
     #   nimare
 regex==2026.9.29 ; python_full_version < '3.11'
     # via neuroquery

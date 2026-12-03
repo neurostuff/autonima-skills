@@ -53,7 +53,7 @@ this file's directory). `REVIEW` means the review folder, the one with
 7. **Keep state on disk, not in your context.** After any interruption or context
    compaction, run `LEDGER status REVIEW` and continue from what it reports.
 8. **Never edit the package.** Change nothing under `SKILLS/` or `.claude/agents/`,
-   with any tool, shell commands included. They are links into the autonima-skills
+   with any tool, shell commands included. They are links into the Synthesizer
    package, so an edit changes every review that uses it; `install.sh` also denies
    these edits. When a script fails, stop, quote the error to the user, and say it
    needs a fix in the package. Do not work around it with a patched copy.
@@ -125,7 +125,8 @@ result:
 ## Setup and planning
 
 **Python.** Run every script with the workspace's interpreter, `PYTHON` below: the
-`python` named in the workspace's `.autonima-skills.lock`. `install.sh` builds that
+`python` named in the workspace's `.synthesizer.lock` (`.autonima-skills.lock` in a
+workspace installed before the package was renamed). `install.sh` builds that
 environment (`.venv`) from the package's lockfile. Never install packages into the
 system Python, and never run `pip install` without asking the user.
 

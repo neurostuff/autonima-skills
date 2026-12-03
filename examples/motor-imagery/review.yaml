@@ -1,0 +1,76 @@
+# NeuroStore search and coordinates, with judges reading each article's full text:
+# a folder of papers you downloaded first, then PubMed Central. See README.md beside this file.
+name: motor_imagery
+objective: >
+  Identify task-based fMRI or PET studies of motor imagery in healthy adults that report
+  whole-brain activation coordinates, for a coordinate-based meta-analysis of imagined
+  movement.
+
+judges:
+  harness: claude
+  model: claude-sonnet-5-5
+
+search:
+  query: >-
+    "motor imagery"[tiab] OR "imagined movement*"[tiab] OR "movement imagery"[tiab]
+    OR "kinesthetic imagery"[tiab] OR "kinaesthetic imagery"[tiab] OR "imagined action*"[tiab]
+  neurostore:
+    search_full_text: false
+
+screening:
+  abstract:
+    inclusion:
+      - Human participants
+      - A motor imagery condition (imagining a movement without performing it)
+    exclusion:
+      - Review, meta-analysis, commentary, editorial or protocol without new data
+  fulltext:
+    inclusion:
+      - Healthy adults (18+), or a healthy group whose results are reported on their own
+      - Participants imagine performing a movement during scanning
+      - Whole-brain results reported as stereotaxic peak coordinates (MNI or Talairach)
+    exclusion:
+      - Results reported only for regions of interest
+      - Reanalysis of previously published data only
+    instructions: >
+      Action observation (watching movements) qualifies only when participants are also
+      told to imagine performing the movement themselves.
+    text: full
+
+fulltext:
+  sources:
+    - type: local               # your downloaded papers, tried first
+      name: library_html
+      path: papers              # relative to this review folder
+      pattern: "**/*.html"
+      id_from: filename         # papers/12345678.html
+      id_kind: pmid
+      format: auto
+    - type: pmc                 # then PubMed Central open access
+
+extraction:
+  neurostore: {}
+
+selection:
+  global:
+    inclusion:
+      - Whole-brain analysis (not restricted to a region of interest)
+    exclusion:
+      - Conjunction analysis
+      - Correlation with a behavioural covariate
+      - Functional connectivity (psychophysiological interaction or seed-based)
+  targets:
+    - name: imagery_gt_baseline
+      description: Motor imagery greater than rest or a non-motor control
+      inclusion:
+        - Motor imagery greater than rest, fixation, or a non-motor control condition
+      exclusion:
+        - A contrast against overt execution of a movement
+    - name: imagery_gt_execution
+      description: Motor imagery greater than performing the same movement
+      inclusion:
+        - Motor imagery greater than overt execution of the same movement
+
+meta:
+  estimator: mkdadensity
+  corrector: fdr

@@ -55,7 +55,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import docnorm  # noqa: E402
 
 EUTILS = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
-TOOL = "autonima-skills"
+TOOL = "neurosynth-synthesizer"
 Http = Callable[[str, Dict[str, str]], bytes]
 
 
