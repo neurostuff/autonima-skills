@@ -16,8 +16,8 @@ Pick whichever setup fits how you work:
 
     - **Claude Desktop (Code tab) or Claude Code:**
       ```text
-      /plugin marketplace add neurostuff/synthesizer
-      /plugin install synthesizer@synthesizer
+      "/plugin marketplace add neurostuff/synthesizer
+      /plugin install synthesizer@synthesizer"
       ```
     - **Codex desktop app or Codex CLI:**
       ```bash
