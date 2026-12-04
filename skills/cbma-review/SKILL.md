@@ -90,6 +90,12 @@ should leave them knowing what happened and what, if anything, you need from the
   ("Want my reading of the maps?"), and give it only if the user says yes.
 - **Plain words.** Say "excluded at full text" or "no NeuroStore record", not status
   codes. When showing criteria, explain the IDs (see "Showing the criteria" below).
+- **The review's own vocabulary.** The whole process is the **review**. Each map it
+  produces is a **meta-analysis**; never call one a "target", although the scripts and
+  `review.yaml`'s older key use that word. Analysis-level criteria every meta-analysis
+  applies are the **global criteria**; a meta-analysis's own are its **local criteria**.
+  The primary papers are studies or articles, and each statistical result in one is an
+  **analysis**.
 
 ## Asking the user
 
@@ -101,7 +107,7 @@ Each round is one AskUserQuestion call, which takes up to four questions, and ea
 asks only what the answers before it left open:
 1. **Where the studies come from, and the judges' model.**
 2. **The follow-up to the route, and the scope:** what the judges read (after NeuroStore)
-   or where the coordinates come from (after PubMed); the targets and any neighbouring
+   or where the coordinates come from (after PubMed); the meta-analyses and any neighbouring
    scope.
 3. **Where the articles come from,** only when the judges will read articles. A review
    that reads NeuroStore's records has no third round.
@@ -110,7 +116,7 @@ Never ask a question an earlier answer made irrelevant. Everything else goes int
 draft with its recommended default. Show those defaults as one short list the user can
 change in a single reply: one line each, at most about six lines. Don't ask about each
 one, don't explain the reasoning behind a default unless the user asks, and don't
-restate the criteria or the targets here: the user sees them, in full, at registration
+restate the criteria or the meta-analyses here: the user sees them, in full, at registration
 (step 6). The list always states:
 - **the publication years:** "all years" unless the user named a range;
 - **the coordinate source:** NeuroStore's analyses on the NeuroStore route;
@@ -219,15 +225,15 @@ the pipeline.
      NeuroStore's analyses; state it in the draft's defaults. A NeuroStore search with
      judged extraction is possible on request (no `extraction.neurostore`), but not
      offered.
-   - **Scope:** the question, the population, and the meta-analytic targets. Ask only
+   - **Scope:** the question, the population, and the meta-analyses. Ask only
      what the user's request left open.
      - **Ask once about neighbouring scope.** When an adjacent paradigm shares the design
-       of the one the user named, ask whether it belongs, as its own target, pooled, or
+       of the one the user named, ask whether it belongs, as its own meta-analysis, pooled, or
        out of scope. For example, "drug cue reactivity" neighbours natural-reward cues
        (food, sexual), which use the same cue > neutral design. This question is cheap in
        planning and costly after registration.
-     - **Give examples for each target:** one or two concrete contrasts it would include,
-       and one near-miss it would not, named explicitly. For a natural-reward cue target,
+     - **Give examples for each meta-analysis:** one or two concrete contrasts it would include,
+       and one near-miss it would not, named explicitly. For a natural-reward cue meta-analysis,
        a near-miss is the monetary incentive delay task's anticipation cues: a cue
        paradigm by some definitions, but not a depiction of the reward. Users correct
        definitions more reliably on examples than on words.
@@ -332,7 +338,7 @@ A pilot runs every stage on a small sample, then reviews the decisions with the 
      user the `open_this` link, or open it in your harness's own browser pane.
    - **What the user does there.** They read each decision with its evidence: the full
      abstract, the judge's quotes in their paragraphs, the tables, the analyses each
-     target collects. They mark agree or disagree, name the criterion that was
+     meta-analysis collects. They mark agree or disagree, name the criterion that was
      misapplied, and can note what a criterion should say. See "The review page" below.
    - **A verdict never changes a decision.**
    - **When the user clicks "Finish review",** the process exits and prints the findings
@@ -341,7 +347,7 @@ A pilot runs every stage on a small sample, then reviews the decisions with the 
      the browser allows; otherwise it asks the user to. In your first message after, tell the
      user the page is done and its tab can be closed.
    - **Verdicts name the decision they stand for:** "Disagree — include" means the user
-     thinks the study should have been included. An analysis × target disagreement may
+     thinks the study should have been included. An analysis × meta-analysis disagreement may
      come without a criterion: in or out says it, and `findings.md` gives the decision the
      user wants ("should be include").
 3. **Parse flags first, if any** (`parse_flags` in the findings): see "After the review:
@@ -375,16 +381,16 @@ then the decisions that are final or that silently drop a study.
 - **"Worth a look"** on the Overview of a complete run lists patterns across the run,
   and only those that fire: studies probably lost for want of a full text, exclusions
   for "no coordinates" where the file had no coordinate table, one study supplying a
-  large share of a target's analyses, clusters that hold peaks from three or fewer
+  large share of a meta-analysis's analyses, clusters that hold peaks from three or fewer
   studies. Each opens the studies behind it.
 
 | Tab | What it shows | What the user is checking |
 |---|---|---|
-| Overview | one tile per stage with what it kept and dropped; the studies the user named; in a complete run, the checks that fired; which criterion excluded how many studies; what each target collected and which criteria kept analyses out of it | that the losses are the ones they intended |
+| Overview | one tile per stage with what it kept and dropped; the studies the user named; in a complete run, the checks that fired; which criterion excluded how many studies; what each meta-analysis collected and which criteria kept analyses out of it | that the losses are the ones they intended |
 | Abstracts | named studies, uncertain decisions, borderline ones, then excludes, then includes | studies dropped wrongly: an abstract exclude is final, an include gets a second look |
 | Full texts | named studies, decisions whose quote was not found, borderline ones, then excludes, then includes, then incomplete texts | exclusions, with the quote each rests on shown in the paper |
-| Analyses | named studies, borderline ones, included studies from which nothing was selected, then the rest; a table of each analysis × target, with the reason in the row when an analysis is out of every target | studies that silently contribute to no map |
-| Targets | one target at a time: the analyses it selected, by name and study; why the others were left out; the most frequent words in their names; the map's clusters, and the studies behind the ones few studies support | that each map is built from the contrasts they meant |
+| Analyses | named studies, borderline ones, included studies from which nothing was selected, then the rest; a table of each analysis × meta-analysis, with the reason in the row when an analysis is out of every meta-analysis | studies that silently contribute to no map |
+| Meta-analyses | one meta-analysis at a time: the analyses it selected, by name and study; why the others were left out; the most frequent words in their names; the map's clusters, and the studies behind the ones few studies support | that each map is built from the contrasts they meant |
 | Findings | agreement per group; disagreements and notes by criterion | what to change |
 
 - **Pilot:** the sample is small, so the user can read everything.
@@ -441,8 +447,9 @@ one-line legend first. Use the IDs `init` printed, unchanged: the review page an
 results use them too. For example:
 
 > **How to read these:** a study must meet every **Include** and none of the
-> **Exclude** to go on. IDs: **I** = include, **E** = exclude; **G** marks a rule that
-> applies to every map.
+> **Exclude** to go on. IDs: **I** = include, **E** = exclude; **G** marks a global
+> criterion, which every meta-analysis applies. The criteria under each meta-analysis are
+> its local criteria.
 >
 > **1. Abstracts** (lenient: when unsure, a study goes on)
 > - Include: **I1** Human participants · **I2** An instructed emotion regulation task ·
@@ -453,11 +460,11 @@ results use them too. For example:
 > - Include: **I1** … · **I2** …
 > - Exclude: **E1** …
 >
-> **3. Analyses, for every map**
+> **3. Global criteria** (every analysis, for every meta-analysis)
 > - Include: **GI1** Whole-brain analysis
 > - Exclude: **GE1** Conjunction · **GE2** ROI or small-volume corrected · …
 >
-> **4. Each map**
+> **4. Local criteria** (each meta-analysis)
 > - **down_regulation:** Include **I1** … · **I2** … — Exclude **E1** …
 > - **up_regulation:** …
 
@@ -631,8 +638,8 @@ decision (Asking the user).
 6. **Selection:** run the `selection` stage. Judges receive the paper's selection view
    (title, abstract, full Methods, full Results, and table captions/footers/headers), or
    the NeuroStore record in a review that reads records, and the extracted analyses, and
-   decide every analysis × target pair in compact form with one concise verbatim
-   `evidence` quote per analysis. Skip the stage if `review.yaml` defines no targets.
+   decide every analysis × meta-analysis pair in compact form with one concise verbatim
+   `evidence` quote per analysis. Skip the stage if `review.yaml` defines no meta-analyses.
 7. **Export and meta-analysis:** `LEDGER export REVIEW`, then follow `cbma-nimare`.
 
 ## Audit checklist (between stages; it is part of the method)
@@ -654,8 +661,8 @@ A stage runner does these and reports them. Without one, do them yourself.
 - **Extraction:**
   - `points_unverified` should be near 0. Unverified points are dropped at export.
   - Open two extracted studies and compare them with their tables by eye.
-- **Selection:** confirm each target has enough studies for a CBMA (usually at least
-  17, and 10 as an absolute floor). Say so if a target falls short.
+- **Selection:** confirm each meta-analysis has enough studies for a CBMA (usually at least
+  17, and 10 as an absolute floor). Say so if a meta-analysis falls short.
 
 ## Finishing
 
@@ -670,7 +677,7 @@ Write the user one short message, in this order:
    - items still pending, and what that means for the export;
    - studies unavailable (no record or no text), and the option that would recover them;
    - points fitted as MNI for want of a stated space (the count);
-   - targets skipped for too few studies.
+   - meta-analyses skipped for too few studies.
 4. **One closing line** offering the review page for auditing, and, separately,
    interpretation ("Want my reading of the maps?").
 
@@ -681,8 +688,8 @@ whether they match expectations.
 **Then offer the review page** (see "The review page"), and say what it is for: checking
 what each map was built from, and auditing a sample of the judges' decisions.
 - **Point the user at the Overview's "Worth a look" list and its three "What decided"
-  blocks, and at Targets.** Few users read every decision; these say where to read. A
-  criterion that excluded far more than they expected, or a target that collected the
+  blocks, and at Meta-analyses.** Few users read every decision; these say where to read. A
+  criterion that excluded far more than they expected, or a meta-analysis that collected the
   wrong contrasts, matters more than any single decision.
 - **Report the audit with its denominators:** for each group, how many decisions it
   has, how many the user reviewed, and how many they agreed with. A sample of 10
@@ -695,7 +702,7 @@ what each map was built from, and auditing a sample of the judges' decisions.
 ## Layout of REVIEW (for orientation; the scripts create it)
 
 ```
-review.yaml                 the protocol (criteria, sources, targets)
+review.yaml                 the protocol (criteria, sources, meta-analyses)
 protocol/v001.json ...      registered protocol versions (append-only; the ledger writes these)
 search/records.jsonl        one record per PMID; search/search_log.json
 fulltext/index.jsonl        retrieval outcome per PMID; fulltext/raw/ cached downloads

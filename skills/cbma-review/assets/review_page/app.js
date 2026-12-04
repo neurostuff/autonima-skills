@@ -7,7 +7,7 @@ const S = {
   mapUi: { focused: 0, visible: null, uncorr: false, customThr: null, opacity: 0.75, nv: null, loaded: [], seq: 0, nvPromise: null, tplBuf: null, mapBufs: {} },
 };
 const VIEWS = [['overview', 'Report'], ['abstract', 'Abstracts'], ['fulltext', 'Full texts'],
-               ['selection', 'Analyses'], ['targets', 'Targets'], ['findings', 'Feedback']];
+               ['selection', 'Analyses'], ['targets', 'Meta-analyses'], ['findings', 'Feedback']];
 const LAYER_PALETTE = [
   { cmap: 'warm', neg: 'winter', hex: '#f59e0b' },
   { cmap: 'winter', neg: 'warm', hex: '#0ea5e9' },
@@ -448,7 +448,7 @@ function viewOverview(main) {
   const targetList = rep.targets || [];
   const mappedSummary = targetList.length
     ? targetList.map((t) => `${humanize(t.name)} (${fmt(t.studies)} ${t.studies === 1 ? 'study' : 'studies'})`).join(' · ')
-    : 'No meta-analysis targets defined.';
+    : 'No meta-analyses defined.';
 
   const prisma = h('div', { class: 'prisma' },
     prismaRow({
@@ -540,11 +540,11 @@ function viewOverview(main) {
       const openTarget = (name) => { Object.assign(targetsUi(), { cur: name, row: null }); go('targets'); };
       add(page, h('section', { class: 'report-section' },
         h('div', { class: 'section-head' },
-          h('h2', {}, 'Targets'),
+          h('h2', {}, 'Meta-analyses'),
           h('button', { type: 'button', class: 'link-btn', onclick: () => go('targets') }, 'Inspect selected analyses ›')),
         h('table', { class: 'plain' },
-          h('tr', {}, h('th', {}, 'Target'), h('th', { class: 'num' }, 'Studies'), h('th', { class: 'num' }, 'Selected analyses'),
-            h('th', { class: 'num' }, 'Left out (shared)'), h('th', { class: 'num' }, 'Left out (target)')),
+          h('tr', {}, h('th', {}, 'Meta-analysis'), h('th', { class: 'num' }, 'Studies'), h('th', { class: 'num' }, 'Selected analyses'),
+            h('th', { class: 'num' }, 'Left out (global criteria)'), h('th', { class: 'num' }, 'Left out (local criteria)')),
           tc.map((t) => h('tr', {},
             h('td', {}, h('button', { class: 'btn link', onclick: () => openTarget(t.name) }, humanize(t.name))),
             h('td', { class: 'num' }, fmt(t.studies)),
@@ -667,7 +667,7 @@ function mountMapsViewer(rep) {
     if (sm) sm.textContent = `${label} · ${plural((t.included || []).length, 'study', 'studies')}`;
     if (ct) {
       const tbody = h('tbody', {});
-      if (!nPeaks) add(tbody, h('tr', {}, h('td', { class: 'empty', colspan: '4' }, t.has_corrected ? 'No cluster reaches significance after correction.' : 'No map fitted for this target.')));
+      if (!nPeaks) add(tbody, h('tr', {}, h('td', { class: 'empty', colspan: '4' }, t.has_corrected ? 'No cluster reaches significance after correction.' : 'No map fitted for this meta-analysis.')));
       else {
         for (const c of t.clusters) {
           const row = h('tr', {
@@ -786,7 +786,7 @@ function mountMapsViewer(rep) {
       .filter((x) => x.target && (ui.uncorr ? x.target.has_uncorrected : x.target.has_corrected));
     const opWrap = byId('rep-opacity-wrap');
     if (!toLoad.length) {
-      setStatus(ui.visible.size ? `No ${kind} map available for the selected targets.` : 'Select at least one map on the right to display it.');
+      setStatus(ui.visible.size ? `No ${kind} map available for the selected meta-analyses.` : 'Select at least one map on the right to display it.');
       if (opWrap) opWrap.hidden = true;
       const rd = byId('rep-readout'); if (rd) rd.replaceChildren();
       nv.updateGLVolume();
@@ -917,7 +917,7 @@ function buildMethodSection(ov, rep) {
   const prose = [
     h('p', {}, `Candidate studies were identified through a ${rep.neurostore_search ? 'NeuroStore' : 'PubMed'} search ${range}. ` +
       `Automated judge sessions screened abstracts, then ${ov.neurostore_records ? "NeuroStore's structured study records" : 'full-text articles'}, ` +
-      'against the numbered protocol criteria below, and selected eligible analyses for each meta-analysis target. ' +
+      'against the numbered protocol criteria below, and selected eligible analyses for each meta-analysis. ' +
       'Every decision records its judge model and protocol version.'),
   ];
   const targets = rep.targets || [];
@@ -936,7 +936,7 @@ function buildMethodSection(ov, rep) {
   const crit = rep.criteria || {};
   const selBody = h('div', { class: 'disclosure-body' });
   if (crit.selection_global && Object.keys(crit.selection_global).length) {
-    add(selBody, h('div', {}, h('div', { class: 'crit-group-title' }, 'Shared across all targets'), critGrid(crit.selection_global)));
+    add(selBody, h('div', {}, h('div', { class: 'crit-group-title' }, 'Global criteria (every meta-analysis)'), critGrid(crit.selection_global)));
   }
   for (const [name, cMap] of Object.entries(crit.selection_targets || {})) {
     add(selBody, h('div', {}, h('div', { class: 'crit-group-title' }, humanize(name)), critGrid(cMap)));
@@ -1253,7 +1253,7 @@ async function paneSelection(pane, it, ui) {
 
   const read = h('div', { class: 'read wide' });
   add(read, h('h2', {}, it.title || '(no title)'), h('div', { class: 'meta' }, studyLinks(it)),
-    !it.n_selected ? h('p', { class: 'flag' }, '⚠ Included at full text, but no analysis was selected for any target, so this study is in no map.') : null);
+    !it.n_selected ? h('p', { class: 'flag' }, '⚠ Included at full text, but no analysis was selected for any meta-analysis, so this study is in no map.') : null);
   const table = h('table', { class: 'matrix' }, h('tr', {}, h('th', {}, 'Analysis'), targets.map((t) => h('th', {}, humanize(t))), h('th', {})));
   for (const a of d.analyses) {
     const aid = a.analysis_id, row = cellsOf(aid), on = curAid === aid;
@@ -1265,7 +1265,7 @@ async function paneSelection(pane, it, ui) {
     let cells;
     if (outOfAll(aid)) {
       cells = h('td', { colspan: targets.length }, h('button', { class: 'cell out wide', 'aria-expanded': String(on), onclick: () => open(aid, '*') },
-        h('span', { class: 'lead' }, 'Excluded from every target '), sharedOut(aid).map((id) => [critChip(id, all[id] || ''), ' ']),
+        h('span', { class: 'lead' }, 'Excluded from every meta-analysis '), sharedOut(aid).map((id) => [critChip(id, all[id] || ''), ' ']),
         closest(aid).reason));
     } else {
       cells = targets.map((t) => {
@@ -1344,11 +1344,11 @@ async function paneSelection(pane, it, ui) {
       const criteria = Object.fromEntries(Object.entries(row[0].criteria).filter(([id]) => id.startsWith('G')));
       const existing = left.length ? null : (row.find((c) => c.verdict.verdict === 'disagree') || row[0]).verdict;
       barEl = verdictBar({ existing, criteria, texts: (id) => all[id], deciding: shared, onSave: saveAll,
-        outcome: { agree: 'Exclude from every target', disagree: 'Include' }, quick: true });
+        outcome: { agree: 'Exclude from every meta-analysis', disagree: 'Include' }, quick: true });
     } else {
       const agree = () => saveAll('agree', [], '').catch((e) => banner(e.message));
       if (left.length) S.keys.a = agree;
-      barEl = hint(left.length ? 'Agree or disagree per target in the row above, or agree with all of them here.' : 'You have reviewed this analysis for every target.',
+      barEl = hint(left.length ? 'Agree or disagree per meta-analysis in the row above, or agree with all of them here.' : 'You have reviewed this analysis for every meta-analysis.',
         left.length ? h('button', { class: 'btn good', onclick: agree }, 'Agree', h('kbd', {}, 'A')) : null);
     }
   } else {
@@ -1436,7 +1436,7 @@ async function viewTargets(main) {
           h('td', {}, c.from.length ? null : h('span', { class: 'muted' }, 'No peak inside the cluster, only nearby ones.'), c.from.map((s) => h('div', {}, h('button', { class: 'btn link plain clip', title: s.title, onclick: () => follow({ view: 'selection', pmid: s.pmid }) }, s.title || s.pmid))))))) : null) : null));
 
   if (!rows.length) {
-    add(page, h('p', { class: 'empty' }, '⚠ No analysis was selected for this target.'));
+    add(page, h('p', { class: 'empty' }, '⚠ No analysis was selected for this meta-analysis.'));
   } else {
     const table = h('table', { class: 'matrix picked' }, h('tr', {}, h('th', {}, 'Study'), h('th', {}, 'Analysis selected, and why'), h('th', { class: 'num' }, 'Peaks'), h('th', {})));
     for (const s of studies) {
@@ -1648,14 +1648,14 @@ const TOURS = {
   abstract: SCREENING_TOUR,
   fulltext: SCREENING_TOUR,
   selection: [
-    ['.matrix', 'Analyses × targets', 'One row per analysis the study reports, one column per meta-analysis (target). Include means the analysis goes into that target’s map; Exclude means it does not. A borderline cell rests on a criterion the judge marked unclear.'],
-    ['.matrix td.name', 'Read an analysis', 'Select its name to see every target’s reason, and agree or disagree with each in one click. Select a description to expand it.'],
+    ['.matrix', 'Analyses × meta-analyses', 'One row per analysis the study reports, one column per meta-analysis. Include means the analysis goes into that meta-analysis’s map; Exclude means it does not. A borderline cell rests on a criterion the judge marked unclear.'],
+    ['.matrix td.name', 'Read an analysis', 'Select its name to see every meta-analysis’s reason, and agree or disagree with each in one click. Select a description to expand it.'],
     ['.verdict', 'Agree with all', 'When every cell of a study looks right, agree with all of them at once. A disagreement on a cell needs no reason: include or exclude says it.'],
   ],
   targets: [
-    ['.seg', 'One target at a time', 'Each button is a meta-analysis, with the number of analyses it collected.'],
-    ['.target-head', 'What the target collected', 'How many analyses and studies, what kept the others out, and its map’s largest clusters.'],
-    ['.matrix.picked', 'Read down the list', 'Every analysis the target collected, with the judge’s reason. Select one that does not belong and disagree: it should be excluded.'],
+    ['.seg', 'One meta-analysis at a time', 'Each button is a meta-analysis, with the number of analyses it collected.'],
+    ['.target-head', 'What the meta-analysis collected', 'How many analyses and studies, what kept the others out, and its map’s largest clusters.'],
+    ['.matrix.picked', 'Read down the list', 'Every analysis the meta-analysis collected, with the judge’s reason. Select one that does not belong and disagree: it should be excluded.'],
   ],
   findings: [
     ['.card', 'Your audit feedback', 'Your study-level disagreements, grouped by the criterion you named. Finish the review to hand them back to the agent for the next protocol version.'],

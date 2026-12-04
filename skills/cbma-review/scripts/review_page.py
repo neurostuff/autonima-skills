@@ -102,8 +102,8 @@ LANES = {
     "selection": [KNOWN_LANE,
                   ("close", "Borderline", "An analysis was selected on a criterion marked unclear, or left out "
                                            "although no criterion failed."),
-                  ("none_selected", "Nothing selected", "Included studies that contribute no analysis to any target."),
-                  ("selected", "Selected", "Studies with at least one analysis in a target.")],
+                  ("none_selected", "Nothing selected", "Included studies that contribute no analysis to any meta-analysis."),
+                  ("selected", "Selected", "Studies with at least one analysis in a meta-analysis.")],
 }
 
 
@@ -802,7 +802,7 @@ class Snapshot:
         rows = [{"id": k, "text": crit_texts.get(k, k), "n": n, "alone": alone[k]}
                 for k, n in counts.most_common()]
         if no_criterion:
-            label = "No eligible analysis matched a target" if stage == "fulltext" else "Excluded without a specific criterion"
+            label = "No eligible analysis matched a meta-analysis" if stage == "fulltext" else "Excluded without a specific criterion"
             rows.append({"id": None, "text": label, "n": no_criterion, "alone": 0})
         rows.sort(key=lambda r: -r["n"])
         return rows
@@ -1025,7 +1025,7 @@ class Snapshot:
                 groups = Counter(("selected" if v["judged"] == "include" else "not selected", v["verdict"])
                                  for _, v in rows)
                 for lane in ("selected", "not selected"):
-                    lanes.append({"label": f"Analysis × target, {lane}", "size": population[lane],
+                    lanes.append({"label": f"Analysis × meta-analysis, {lane}", "size": population[lane],
                                   "reviewed": groups[(lane, "agree")] + groups[(lane, "disagree")],
                                   "agree": groups[(lane, "agree")]})
             else:
