@@ -145,7 +145,7 @@ function outcomes(stage, decision) {
 
 // The verdict bar: agree, or disagree with the criterion the judge misapplied and a note. With
 // `outcome`, the buttons name the decision each choice stands for. With `quick`, disagreeing saves
-// at once and the reason is optional (an analysis x target cell: in or out says it all).
+// at once and the reason is optional (an analysis x target cell: include or exclude says it all).
 function verdictBar({ existing, criteria, texts, deciding, onSave, agreeLabel, outcome, quick }) {
   const ids = Object.keys(criteria);
   const state = { form: false, picked: new Set(), note: '', busy: false, all: false };
@@ -1265,14 +1265,14 @@ async function paneSelection(pane, it, ui) {
     let cells;
     if (outOfAll(aid)) {
       cells = h('td', { colspan: targets.length }, h('button', { class: 'cell out wide', 'aria-expanded': String(on), onclick: () => open(aid, '*') },
-        h('span', { class: 'lead' }, 'Out of every target '), sharedOut(aid).map((id) => [critChip(id, all[id] || ''), ' ']),
+        h('span', { class: 'lead' }, 'Excluded from every target '), sharedOut(aid).map((id) => [critChip(id, all[id] || ''), ' ']),
         closest(aid).reason));
     } else {
       cells = targets.map((t) => {
         const c = (d.cells[aid] || {})[t];
         if (!c) return h('td', {}, h('span', { class: 'tiny' }, 'not judged'));
         return h('td', {}, h('button', { class: 'cell ' + (c.include ? 'in' : 'out'), 'aria-pressed': String(on && curTarget === t), title: c.reason,
-          onclick: () => open(aid, t) }, c.include ? 'In' : 'Out',
+          onclick: () => open(aid, t) }, c.include ? 'Include' : 'Exclude',
           c.verdict ? h('span', { class: 'v ' + c.verdict.verdict }, c.verdict.verdict === 'agree' ? ' ✓' : ' ✗') : null));
       });
     }
@@ -1289,7 +1289,7 @@ async function paneSelection(pane, it, ui) {
           if (!c) return null;
           return h('tr', { class: curTarget === t ? 'on' : null },
             h('td', {}, h('button', { class: 'btn link', 'aria-pressed': String(curTarget === t), onclick: () => { ui.cell = [aid, t]; render(); } }, t)),
-            h('td', {}, h('span', { class: 'chip' + (c.include ? ' include' : '') }, c.include ? 'In' : 'Out'),
+            h('td', {}, h('span', { class: 'chip ' + (c.include ? 'include' : 'exclude') }, c.include ? 'Include' : 'Exclude'),
               c.close ? h('span', { class: 'unsure tiny', title: CLOSE }, ' borderline') : null),
             h('td', { class: 'ids' }, c.deciding.filter((id) => !shared.includes(id)).map((id) => [critChip(id, texts(t)(id) || ''), ' '])),
             h('td', {}, c.reason),
@@ -1648,9 +1648,9 @@ const TOURS = {
   abstract: SCREENING_TOUR,
   fulltext: SCREENING_TOUR,
   selection: [
-    ['.matrix', 'Analyses × targets', 'One row per analysis the study reports, one column per meta-analysis (target). In means the analysis goes into that target’s map. A borderline cell rests on a criterion the judge marked unclear.'],
+    ['.matrix', 'Analyses × targets', 'One row per analysis the study reports, one column per meta-analysis (target). Include means the analysis goes into that target’s map; Exclude means it does not. A borderline cell rests on a criterion the judge marked unclear.'],
     ['.matrix td.name', 'Read an analysis', 'Select its name to see every target’s reason, and agree or disagree with each in one click. Select a description to expand it.'],
-    ['.verdict', 'Agree with all', 'When every cell of a study looks right, agree with all of them at once. A disagreement on a cell needs no reason: in or out says it.'],
+    ['.verdict', 'Agree with all', 'When every cell of a study looks right, agree with all of them at once. A disagreement on a cell needs no reason: include or exclude says it.'],
   ],
   targets: [
     ['.seg', 'One target at a time', 'Each button is a meta-analysis, with the number of analyses it collected.'],
