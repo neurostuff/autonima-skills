@@ -1,144 +1,96 @@
 # Planning a review
 
-Planning happens once, before anything is judged, and it is the cheapest point to get
-the review right: until the first judgment, every change is free.
+Planning happens upfront, before any study is judged. That's the best time to sharpen your question and eligibility rules, because revisions are completely free until the first judgment is recorded.
 
 ## Starting
 
-Ask the agent for a review and name its folder:
+Ask your coding agent to plan a review and tell it which subfolder to use:
 
 > Use the cbma-review skill to plan a meta-analysis of motor imagery in healthy adults in ./motor_imagery.
 
-If the folder already holds a `review.yaml`, the agent checks it with `ledger.py init` and
-continues from `ledger.py status` instead of planning again. To start from a file of your
-own, copy one of the [examples](../../examples/) into the folder first and say so.
+If that folder already contains a `review.yaml`, the agent won't restart planning—it validates the file with `ledger.py init` and picks up from `ledger.py status`. If you'd rather start from a template, copy one of the [examples](../../examples/) into the folder first and let the agent know.
 
 ## The questions
 
-The agent asks in up to three rounds, each asking only what your earlier answers left open.
+The agent plans your review in up to three short rounds, skipping anything your earlier answers already settled:
 
-| Round | Asked | Recommended |
+| Round | What the agent asks | Default recommendation |
 |---|---|---|
-| 1 | Where the studies come from | NeuroStore |
-| 1 | The judges' model | Sonnet (`claude-sonnet-5-5`) in Claude Code; with Codex or Gemini CLI you name a model |
-| 2 | After NeuroStore: what the judges read | NeuroStore's records |
-| 2 | After PubMed: where the coordinates come from | NeuroStore's where it has the study, judges for the rest |
-| 2 | The scope and targets | — |
-| 3 | Where the articles come from (only if the judges read articles) | PMC, plus any folders of papers you have |
+| 1 | Where to search for studies | NeuroStore |
+| 1 | Which model judges should use | Sonnet (`claude-sonnet-5-5`) in Claude Code; in Codex or Gemini CLI, you pick a model |
+| 2 | *(After NeuroStore)* What judges should read | NeuroStore's structured study records |
+| 2 | *(After PubMed)* Where coordinates should come from | NeuroStore where available, with judges extracting the rest |
+| 2 | Scope, populations, and meta-analytic targets | — |
+| 3 | *(Only when reading full articles)* Where articles come from | PubMed Central plus any local folders of papers you have |
 
-**Choosing the mode.** [Choosing a mode](../modes.md) compares the four on the benchmark.
-- **NeuroStore** returns fewer records than PubMed, and its coordinates need no extraction.
-  It only finds studies NeuroStore indexes: on the benchmark's queries, it recalled 0.71 of
-  the experts' studies against PubMed's 0.85.
-- **Records** go further: judges read NeuroStore's record of each study, not the article. A
-  study NeuroStore has no extracted features for is unavailable, unless you list PMC or a
-  folder after it.
-- **PubMed with full text** is the most complete, and depends on how much full text you
-  can get: PMC open access is often a minority of candidates.
+**Picking a mode.** [Choosing a mode](../modes.md) compares all four options with benchmark numbers. In brief:
 
-See [NeuroStore](neurostore.md) and [Full text](full-text.md).
+- **NeuroStore** returns far fewer irrelevant records than PubMed and already has coordinates extracted, though it only covers studies in NeuroStore's index (on the benchmark queries, it recalled 0.71 of the experts' studies vs. PubMed's 0.85).
+- **NeuroStore records** go one step further by letting judges read concise study summaries instead of full papers. Studies without extracted features are reported as unavailable unless you add PMC or a local folder as a fallback.
+- **PubMed with full text** gives you the widest search coverage, though your final yield depends on how many full articles you can actually access—PMC open access alone often covers less than half of candidates.
 
-**The judges' model.** Never your orchestrator's model by default: a judge reads one batch
-and answers once, so a larger model mostly uses more of your plan. The model is written to
-`review.yaml` (`judges: {harness, model}`) and registered, so every stage, and every
-resumed session, uses the same one.
+See [NeuroStore](neurostore.md) and [Full text](full-text.md) for the details.
+
+**Picking the judges' model.** You usually shouldn't use a giant frontier model for judging. Each judge reads a single batch and outputs one JSON object, so a larger model mostly burns through your subscription quota faster without improving accuracy. Once you pick a model, it's saved in `review.yaml` (`judges: {harness, model}`) and locked into the protocol so every stage—and any resumed session—sticks to the same judge model.
 
 ## The defaults list
 
-Everything else goes into the draft as a default, shown as one list you can change in a
-single reply:
-- **publication years:** all, unless you named a range. A cutoff matters mainly when
-  reproducing a published review;
-- **the coordinate source:** NeuroStore's analyses, when NeuroStore finds the studies;
-- **what the judges read,** and for records, that studies without one are unavailable
-  unless PMC is listed after NeuroStore;
-- **full-text search:** off, with the number of records it would add;
-- **the estimator:** MKDA density with FDR correction. ALE and KDA are available on request;
-- **a pilot:** recommended.
+Everything you didn't specify gets filled into the draft `review.yaml` with sensible defaults, presented in one short list so you can adjust anything in a single reply:
+
+- **Publication years:** all years, unless you requested a date range (usually only needed when replicating or updating a published meta-analysis).
+- **Coordinate source:** NeuroStore's analyses when you're on the NeuroStore route.
+- **What judges read:** your round-2 choice (and for records mode, a reminder that unannotated studies are marked unavailable unless you add `pmc` as a fallback).
+- **NeuroStore full-text search:** off by default, along with how many extra records turning it on would add.
+- **Meta-analysis settings:** MKDA density with FDR correction (ALE and KDA are available if you ask for them).
+- **Pilot run:** recommended before screening the entire literature.
 
 ## Writing criteria
 
-`review.yaml` has criteria for each stage:
-- `screening.abstract` and `screening.fulltext`: each with `inclusion` and `exclusion`;
-- `selection.global`: applies to every target;
-- one block per target in `selection.targets`.
+Your `review.yaml` holds separate eligibility rules for each stage:
 
-`ledger.py init` numbers them `I1, I2, ...` and `E1, E2, ...`, per stage, so adding an
-abstract criterion never renumbers the full-text ones.
+- `screening.abstract` and `screening.fulltext`, each with `inclusion` and `exclusion` lists;
+- `selection.global`, for contrast-level rules shared across every map;
+- individual target blocks under `selection.targets`.
 
-**Each criterion is something true or false of a study or an analysis.** A judge gives
-every criterion a state: `met`, `not_met` or `unclear`. An include needs every inclusion
-criterion met. So:
-- **Abstract criteria are lenient.** An abstract rarely states everything. Keep to what an
-  abstract can show (population, task, imaging), and leave the rest to full text.
-- **Full-text criteria are the eligibility rules:** the sample, the design, whole-brain
-  coordinates.
-- **Instructions are not criteria.** "Either an activation or a deactivation qualifies"
-  tells the judge how to read a criterion; it belongs in the stage's `instructions`. As a
-  criterion it could only ever block an include.
-- **Eligibility is on evidence, not data.** A study whose results table is described but
-  missing still qualifies; its coordinates are then unavailable, never a reason to exclude.
+`ledger.py init` numbers each stage independently (`I1, I2, ...` and `E1, E2, ...`), so adding an abstract criterion later won't shift your full-text criterion numbers.
+
+**Write criteria as clear yes/no statements.** For every paper or analysis, a judge scores each criterion as `met`, `not_met`, or `unclear`. To pass, every inclusion criterion has to be `met`. Keep four practical habits in mind:
+
+- **Keep abstract screening lenient.** Abstracts leave out plenty of methodological details. Stick to broad filters an abstract can reasonably show (human sample, task paradigm, neuroimaging modality) and save finer rules for full text.
+- **Put strict eligibility rules in full text.** That's where sample age, diagnostic rules, task design, and whole-brain stereotaxic coordinates belong.
+- **Keep interpretive guidance in `instructions`, not `inclusion`.** A sentence like *"Either an activation or a deactivation qualifies"* tells the judge how to interpret a criterion—it isn't a true/false property of a paper. If you put it in `inclusion`, judges won't know how to mark it `met`, and it can accidentally block valid studies.
+- **Separate eligibility from missing data.** If a paper meets your scientific criteria and describes whole-brain results, it's eligible even if its coordinate table wasn't extracted. Missing coordinates get tracked as unavailable rather than turning into an exclusion.
 
 ## Targets
 
-A target is one map. Each target has:
-- `name`;
-- `description`: what the map shows;
-- its own `inclusion` and `exclusion`, which apply to each analysis.
+Each target in `selection.targets` produces one brain map. A target specifies a `name`, a `description` of what the map represents, and analysis-level `inclusion` and `exclusion` rules. Rules that apply to all maps—like *"whole-brain analysis"* or *"not a conjunction"*—go once in `selection.global`.
 
-`selection.global` holds the criteria every target shares, such as "whole-brain analysis"
-or "not a conjunction".
+- **Test definitions on concrete contrasts.** During planning, the agent gives you one or two example contrasts each target would include plus a near-miss it would leave out. It's much easier to spot a subtle mismatch on concrete examples than in abstract wording.
+- **Settle adjacent paradigms upfront.** If a closely related task shares your design (for instance, action observation alongside motor imagery), decide during planning whether it gets its own target, gets pooled, or stays out of scope. Changing your mind after registration takes an amendment.
+- **Give each contrast direction its own target.** "Patients > controls" and "controls > patients" should be two separate targets—pooling opposite directions into one map is almost never what you want.
 
-- **Give examples.** The agent proposes one or two contrasts each target would include
-  and a near-miss it would not. You will correct a definition more reliably on examples
-  than on its wording.
-- **Decide neighbouring scope now.** When an adjacent paradigm shares your design, the
-  agent asks once whether it is its own target, pooled, or out of scope. An example is
-  action observation beside motor imagery. After registration this costs an amendment.
-- **A direction is a target.** "Patients > controls" and "controls > patients" are two
-  maps. One target pooling both directions is rarely what you mean.
-
-The [examples](../../examples/) show full sets of criteria and targets.
+Browse the [examples](../../examples/) to see complete sets of criteria and targets from real reviews.
 
 ## The search
 
-**When NeuroStore finds the studies, the query carries only the topic's terms:** no fMRI, PET or
-MRI clause. NeuroStore indexes neuroimaging studies only, and its coordinate filter already
-requires coordinates. An imaging clause mostly drops studies whose abstract names the
-method differently, or not at all. `ledger.py check` warns about imaging terms in a
-NeuroStore query.
+**On the NeuroStore route, leave imaging terms out of your query.** Don't add `AND (fMRI OR PET OR MRI)`. Because NeuroStore only indexes neuroimaging papers and `data_type: coordinate` already filters for peak coordinates, an imaging clause mostly drops relevant papers whose abstracts say "BOLD" or omit the modality word. `ledger.py check` will warn you if it sees imaging terms in a NeuroStore query.
 
-**A PubMed query keeps its imaging clause**, and uses PubMed syntax (`[tiab]`, `[mh]`,
-truncation with `*`). For NeuroStore, a PubMed-syntax query is translated, and
-what NeuroStore cannot express is reported, never silently dropped. See
-[NeuroStore search](neurostore.md#search).
+**On the PubMed route, keep your imaging clause** and use standard PubMed syntax (`[tiab]`, `[mh]`, and `*` truncation). If you give a PubMed-style query to NeuroStore, Synthesizer translates it automatically and explicitly lists anything NeuroStore can't represent (like MeSH filters or publication types) so nothing disappears silently. See [NeuroStore search](neurostore.md#search).
 
-**Full-text search** (`search.neurostore.search_full_text: true`) matches the article text
-as well as titles and abstracts. It finds a few more studies at a large cost in records to
-screen: in one pilot, 4 times the records for 3% more of the experts' studies. The agent
-runs `neurostore.py count` and gives you both numbers.
+**NeuroStore full-text search** (`search.neurostore.search_full_text: true`) searches article bodies in addition to titles and abstracts. It can catch a few extra papers, though usually at a steep cost in screening volume—in one pilot, it returned 4× as many records to gain 3% more of the experts' studies. The agent runs `neurostore.py count` so you can see both counts before deciding.
 
 ## Known studies
 
-After the search, the agent asks once whether you know studies that belong. It is
-optional, and worth it: give five to ten PMIDs from your own reading. Then:
-- `check_known.py` says, for each study the search missed, why: not in PubMed, outside
-  the dates, not matched by the query, or not indexed or without coordinates in NeuroStore.
-  The agent proposes a query change for each, and re-runs the search on your answer.
-- The pilot judges these studies first.
-- The review page shows where each one ended up.
+Right after running the search, the agent asks if you already know 5–10 papers (PMIDs) that definitely belong in your review. This step is optional, though well worth two minutes:
 
-Don't paste the included list of a published review you are trying to reproduce: that
-tunes the search on the answer.
+- `check_known.py` checks every PMID you provide and diagnoses why any missed study didn't show up (`not_in_pubmed`, `outside_dates`, `query_does_not_match`, `not_in_neurostore`, or `neurostore_no_coordinates`). The agent suggests query tweaks for any fixable misses and re-runs the search.
+- Your named studies get judged first during the pilot.
+- The review page pins them at the top of every tab so you can immediately see where each one landed.
+
+If you're replicating a published meta-analysis, stick to a handful of papers you know from reading—don't paste the entire reference list of the published review, or you'll overfit your search query to the benchmark answer.
 
 ## Registering
 
-The agent runs `ledger.py init` (which rejects unknown keys, so a typo fails loudly) and
-`ledger.py check`, which confirms:
-- the packages;
-- the judge CLI and its login;
-- the query.
+Before anything gets judged, the agent runs `ledger.py init` (which rejects any unknown keys so typos fail right away) and `ledger.py check` to verify your Python packages, judge CLI login, and search query.
 
-It then shows you the numbered criteria. When you confirm, it runs `ledger.py register`,
-and the review is protocol v1. From the first judgment on, changes are amendments, which
-you make yourself. See [Pilot](pilot.md#amending).
+It then displays your numbered criteria. Once you confirm them, the agent runs `ledger.py register` to lock **protocol v1**. From that point onward, any change after judging begins requires a terminal amendment from you—see [Amending](pilot.md#amending).

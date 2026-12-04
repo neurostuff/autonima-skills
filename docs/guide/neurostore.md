@@ -1,21 +1,16 @@
 # NeuroStore
 
-[NeuroStore](https://neurostore.org) is the study index behind Neurosynth Compose. It holds
-neuroimaging studies with their activation coordinates already extracted. For most of them,
-it also holds what its extraction pipeline found about each analysis: the contrast, the
-task, whole brain or region of interest, participants and design. A review can use it in
-three places:
+[NeuroStore](https://neurostore.org) is the neuroimaging study database behind Neurosynth Compose. It indexes studies whose activation coordinates have already been extracted, and for most of those papers it also stores structured metadata describing each analysis: the contrast, task, whole-brain vs. ROI scope, participants, and study design.
 
-| In `review.yaml` | Replaces | Default mode |
+Synthesizer can plug NeuroStore into three separate parts of a review:
+
+| Setting in `review.yaml` | What it replaces | Used in default mode? |
 |---|---|---|
-| `search.neurostore` | the PubMed search | yes |
-| `extraction.neurostore` | judges extracting coordinates from tables | yes |
-| `fulltext.sources: [{type: neurostore}]` | the article, at full-text screening and selection | yes |
+| `search.neurostore` | Searching all of PubMed | Yes |
+| `extraction.neurostore` | Judges extracting coordinates from tables | Yes |
+| `fulltext.sources: [{type: neurostore}]` | Reading full articles during full-text screening and selection | Yes |
 
-The default mode uses all three, with combined mode
-(`screening.fulltext.select_analyses: true`): judges read each study's record and, in one
-pass, decide its eligibility and select its analyses for each target. A complete file is
-[examples/emotion-regulation](../../examples/emotion-regulation/review.yaml).
+The default mode enables all three together with combined mode (`screening.fulltext.select_analyses: true`), letting one judge per study read NeuroStore's structured record and decide both study eligibility and analysis × target selection in a single pass. See [examples/emotion-regulation](../../examples/emotion-regulation/review.yaml) for a full working config.
 
 ## Search
 
@@ -27,104 +22,57 @@ search:
     data_type: coordinate     # coordinate (default) | image | both | null for every study
 ```
 
-Give one query:
-- **`search.query`, in PubMed syntax.** It is translated exactly as autonima translates it:
-  - field tags are removed;
-  - a MeSH heading inside an `OR` becomes a phrase;
-  - truncation becomes the prefix with its common endings.
+You can write your query in either of two formats (use one, not both):
 
-  What NeuroStore cannot express, such as `AND Humans[mh]`, publication types, languages
-  and date tags, is reported as `dropped` or `approximated`, never silently lost.
-- **`search.neurostore.query`, in NeuroStore's own syntax,** sent as written:
-  - whole words after stemming;
-  - quoted phrases, `AND`, `OR`, `NOT`, `-` and parentheses;
-  - no field tags and no truncation.
+- **`search.query` (PubMed syntax):** Synthesizer translates it using the same rules as autonima—stripping field tags like `[tiab]`, turning MeSH terms inside an `OR` into phrases, and expanding `*` truncation into common word endings. Anything NeuroStore can't represent (such as `AND Humans[mh]`, publication types, language filters, or date tags) is explicitly reported as `dropped` or `approximated` so you can see exactly what changed.
+- **`search.neurostore.query` (native NeuroStore syntax):** Sent directly as written. It supports stemmed whole words, quoted phrases, `AND`, `OR`, `NOT`, `-`, and parentheses, without PubMed field tags or `*` truncation.
 
-**Topic terms only.** NeuroStore indexes neuroimaging studies only, so an fMRI or PET
-clause mostly drops studies whose abstract names the method differently. `ledger.py check`
-warns about imaging terms in a NeuroStore query.
+**Leave imaging terms out of a NeuroStore query.** Because NeuroStore only contains neuroimaging studies and `data_type: coordinate` already requires coordinates, adding an `AND (fMRI OR PET)` clause mostly drops eligible papers whose abstracts say "BOLD" or don't mention the modality by name. `ledger.py check` warns you if it detects imaging terms in a NeuroStore query.
 
-**Full-text search** matches the article text too. `neurostore.py count` reports how many
-studies the query finds both ways, without writing anything, so you can weigh the extra
-records against the extra studies.
+**Full-text search** (`search_full_text: true`) matches terms inside article bodies as well as titles and abstracts. Run `neurostore.py count` first to see both hit counts without modifying your review, so you can decide whether the extra recall justifies screening more records.
 
-After `neurostore.py search`, `pubmed_search.py` fetches each candidate's PubMed record, so
-every later stage reads the same record a PubMed search would give it. Studies NeuroStore
-holds without a PMID are listed in the search log; the review cannot carry them.
+After `neurostore.py search` gathers candidate PMIDs, `pubmed_search.py` fetches their official PubMed metadata so downstream stages see the exact same structured abstracts and fields they'd get from a PubMed search. Any NeuroStore entry lacking a PMID is noted in the search log since reviews are keyed by PMID.
 
 ## Coordinates
 
 ```yaml
 extraction:
-  neurostore: {}              # the defaults:
+  neurostore: {}              # defaults shown below:
   # sources: [study_schema, nuextract-v21, llm, neurostore, pubget, nuextract-v19, neuroquery, neurosynth]
   # roles: [result]
-  # fallback: none            # judged: judges extract the studies NeuroStore has nothing for
+  # fallback: none            # set to `judged` so judges extract studies NeuroStore lacks
 ```
 
-- **One extraction per study.** NeuroStore keeps one version of a study per extraction
-  source. The review uses the first source in `sources` order that has coordinates, so a
-  study never mixes two extractions.
-- **Results only.** Analyses whose role is `result` are kept. Seed regions, coordinates
-  cited from other papers and region definitions are left out.
-- **Frozen once fetched.** NeuroStore updates its parses in place, so what each study used
-  is saved in `neurostore/analyses.json` and reused on later runs.
-- **Studies without usable analyses** are listed in `neurostore/unavailable.csv` with the
-  reason (`not_in_neurostore`, `no_coordinates`, ...). They are reported, never excluded.
-- **`fallback: judged`** hands exactly those studies to judges, who extract from the
-  paper's tables. It suits a PubMed search, whose candidates NeuroStore may not index. It
-  cannot be combined with combined mode.
+- **One extraction version per study.** A study in NeuroStore can have multiple extraction versions from different pipelines. Synthesizer picks the first source in `sources` order that contains coordinates, avoiding mixed or duplicated extractions within the same paper.
+- **Results only.** Only analyses labeled `result` (or unlabeled) are imported. Seed regions (`anchor`), cited coordinates (`reference`), and region definitions (`localization`) are excluded.
+- **Frozen locally once fetched.** Because NeuroStore updates parses over time, fetched coordinates are saved in `neurostore/analyses.json` and reused across subsequent runs for reproducibility.
+- **Missing analyses stay transparent.** Any study without usable coordinates is logged in `neurostore/unavailable.csv` with its specific reason (`not_in_neurostore`, `no_coordinates`, etc.) and reported separately rather than excluded.
+- **Hybrid fallback (`fallback: judged`).** Hands only those missing studies to extraction judges so they can parse tables from full text. This pairs well with a PubMed search (where some papers won't be in NeuroStore), though it can't be used alongside combined mode (`select_analyses: true`).
 
 ## Records instead of full text
 
-With `type: neurostore` as the first full-text source, judges read NeuroStore's **record**
-of each study instead of its article. A record holds:
-- the title and abstract;
-- each analysis NeuroStore has coordinates for, named by its id (`<pmid>-<analysis id>`),
-  with one line per feature: the contrast and its sides, the result kind, where the model
-  was fit and where inference was done, thresholding, task, participants, condition,
-  design and coordinate space.
+Listing `type: neurostore` first under `fulltext.sources` tells judges to read NeuroStore's structured **record** of each study instead of the full paper. Each record contains the study's title and abstract followed by every analysis NeuroStore has coordinates for (`<pmid>-<analysis id>`), listing extracted features line by line: contrast sides, result type, model vs. inference scope, thresholding, task, participants, clinical condition, design, and coordinate space. Features shared across every analysis appear once at the top. During a pilot, the agent prints an example record so you can see exactly what judges read.
 
-Lines every analysis shares are printed once. The pilot shows you one, so you see what the
-judges see.
+**How judges interpret missing details.** A structured record is much shorter than a full article and omits details a full paper might mention. Judges receive [reading-records.md](../../skills/neurostore/references/reading-records.md) alongside their stage skill, which instructs them to mark a criterion `met` (noting why) when the record doesn't mention it and nothing in the record contradicts it.
 
-**How judges read a record.** A record states less than an article. So a criterion the
-record says nothing about, and that nothing in it contradicts, is `met`, with the reason
-saying so. The judges get this rule
-([reading-records.md](../../skills/neurostore/references/reading-records.md)) beside their
-stage skill.
+**Which studies receive a record:** any study with NeuroStore coordinates and extracted features for at least one analysis. Studies without one are catalogued in `neurostore/text_records.json` with the reason—typically `no_features` (coordinates exist, but feature extraction hasn't run) or `features_for_other_version` (features belong to a different extraction version than the coordinates).
 
-**Which studies get a record:** those with NeuroStore analyses and extracted features for
-at least one of them. `neurostore/text_records.json` gives the others' reasons:
-- `no_features`: NeuroStore has the coordinates but has not extracted features;
-- `features_for_other_version`: the features describe a different version of the study;
-- the coordinate reasons above.
-
-**Studies without a record** fall through to the next full-text source:
+**Fallback to full articles.** Any study without a NeuroStore record falls through to the next entry in `fulltext.sources`:
 
 ```yaml
 fulltext:
   sources:
     - type: neurostore
-    - type: pmc               # optional: read the others' articles from PMC
+    - type: pmc               # optional: read PMC articles for studies without a record
 ```
 
-- **With `neurostore` alone (the default),** they are reported as not retrieved, never
-  excluded. `ledger.py status` counts them by reason.
-- **With PMC or a local folder after it,** they are read from their articles, by the
-  stage's rules for articles. Their coordinates still come from NeuroStore.
+If you keep `neurostore` alone (the default), studies without records are reported in PRISMA as not retrieved, and `ledger.py status` breaks them down by reason. If you list `pmc` or a local paper folder after `neurostore`, judges read full articles for those remaining studies while still using NeuroStore's coordinates.
 
-**What it gives.** Measured in autonima, which renders the same records, over nine
-benchmark meta-analyses:
-- the maps matched those from full text (mean r² 0.52 against 0.51);
-- about 12% fewer of the experts' studies were selected, 41% of that loss from studies
-  without features;
-- 37% fewer judge calls were made.
+**What the benchmark shows.** Evaluated in autonima (which renders identical records) across nine meta-analyses, NeuroStore records matched full-text brain maps closely (mean r² 0.52 vs. 0.51) while cutting judge calls by 37% and selecting about 12% fewer of the experts' studies (with 41% of that gap coming from papers that lacked extracted features).
 
 ## Reparsing a study from its article
 
-If you flag NeuroStore's parse of a study as wrong (on the review page, or by telling the
-agent), it can be reparsed from the article:
+If you inspect a study on the review page and spot a bad NeuroStore parse—for example, merged analyses, swapped contrast directions, or inaccurate features—flag it there (or tell the agent). You can reparse just that study from its full article by adding its PMID to `reparse`:
 
 ```yaml
 extraction:
@@ -132,26 +80,18 @@ extraction:
     reparse: ["22401827"]
 ```
 
-- **The article replaces the record** for that study: the next full-text source supplies
-  it. That needs a PMC open-access paper or a local folder with it. `ledger.py init`
-  refuses a `reparse` with no source after `neurostore`.
-- **Judges extract its coordinates** from the article's tables.
-- **Only that study re-opens:** its full-text, extraction and selection decisions. Adding
-  it is an amendment, which you make.
+- **Requires an article source.** The `neurostore` source skips any PMID in `reparse` so the next source in `fulltext.sources` (PMC open access or a local folder) can supply the paper. `ledger.py init` raises an error if you set `reparse` without listing a fallback article source after `neurostore`.
+- **Judges extract its tables directly.** For reparsed PMIDs, judges read the article and verify coordinates against its tables just like on the PubMed route.
+- **Scoped amendment.** Adding a PMID to `reparse` is a protocol amendment you confirm in your terminal, and it only re-opens that single study's full-text, extraction, and selection decisions.
 
-`pilot.py parse-report` writes `results/parse_report.{json,md}`, which shows NeuroStore's
-parse and the judges' side by side. It is for you to send to NeuroStore, if you choose.
+You can also run `pilot.py parse-report` to write `results/parse_report.{json,md}`, showing NeuroStore's original parse beside the judges' extraction if you'd like to report the issue upstream to NeuroStore.
 
 ## Snapshots
 
-A comparison with another run must use exactly its inputs.
-- **`search.neurostore.snapshot`** reuses an earlier search log; it must record the same
-  query.
-- **`extraction.neurostore.snapshot`** reads a frozen analyses file instead of the API:
-  this package's `neurostore/analyses.json`, or autonima's `outputs/neurostore_analyses.json`.
-- **The records source's `snapshot`** does the same for features.
+When comparing two review runs experimentally, both runs need identical upstream inputs. Three snapshot options let you freeze NeuroStore API responses:
 
-All three are part of `review.yaml`, so the registered protocol records which snapshot a
-review used.
+- **`search.neurostore.snapshot`:** reuses a saved `neurostore_search_log.json` (must match the current query).
+- **`extraction.neurostore.snapshot`:** loads a frozen analyses file (`neurostore/analyses.json` or autonima's `outputs/neurostore_analyses.json`) instead of querying the API.
+- **The `neurostore` full-text source's `snapshot`:** loads a frozen `features.json` file.
 
-The full detail is in the [neurostore skill](../../skills/neurostore/SKILL.md).
+Because these settings live in `review.yaml`, your registered protocol records exactly which snapshots were used. Full implementation details are in the [neurostore skill](../../skills/neurostore/SKILL.md).

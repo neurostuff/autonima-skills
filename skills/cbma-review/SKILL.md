@@ -126,9 +126,13 @@ result:
 
 **Python.** Run every script with the workspace's interpreter, `PYTHON` below: the
 `python` named in the workspace's `.synthesizer.lock` (`.autonima-skills.lock` in a
-workspace installed before the package was renamed). `install.sh` builds that
-environment (`.venv`) from the package's lockfile. Never install packages into the
-system Python, and never run `pip install` without asking the user.
+workspace installed before the package was renamed). If the workspace has no lock yet
+(for example, when Synthesizer was installed as a native plugin instead of via
+`install.sh`), run `python3 SKILLS/cbma-review/scripts/bootstrap.py WORKSPACE` once: it
+builds `WORKSPACE/.venv` from the package's lockfile, writes `.synthesizer.lock`, and
+prints the `python` path to use. If it exits 2 (`needs_uv: true`), ask the user before
+installing `uv`. Never install packages into the system Python, and never run
+`pip install` without asking the user.
 
 If `REVIEW/review.yaml` exists, run `LEDGER init REVIEW` and continue from
 `LEDGER status REVIEW`. Otherwise plan the review with the user, in this order:
@@ -436,9 +440,10 @@ the harness's CLI (`claude -p`, `codex exec`, or `gemini -p`), supplies the stag
 complete inputs inline, and takes back one JSON response, which the ledger
 validates. It then ingests, retries what was rejected, and prints one JSON summary.
 
-**Claude Code: hand each stage to a stage runner.** If the workspace has
-`.claude/agents/cbma-stage-runner.md` (`install.sh` puts it there), give each judged
-stage to one `cbma-stage-runner` subagent, with this prompt, values filled in:
+**Claude Code (CLI or Claude Desktop Code tab): hand each stage to a stage runner.**
+When the `cbma-stage-runner` agent is available (via `.claude/agents/cbma-stage-runner.md`
+from `install.sh` or via the installed Claude plugin), give each judged stage to one
+`cbma-stage-runner` subagent, with this prompt, values filled in:
 
 > Run the `<stage>` stage. REVIEW=`<abs path>` SKILLS=`<abs path>` PYTHON=`<python>`
 > AGENT=`<harness>/<model id>`. [Batch size `<n>`.] [Pilot: `--limit <N> --random`.]
@@ -449,7 +454,7 @@ user chose another. It is never your own model by default.
 The runner runs the script, audits the stage, and returns a short report, so your
 context grows by one report per stage.
 
-**Codex, Gemini CLI, or no subagents: run the script yourself.**
+**Codex, Gemini CLI, or no stage-runner subagent: run the script yourself.**
 
 ```bash
 PYTHON SKILLS/cbma-review/scripts/run_stage.py REVIEW --stage <stage> --model <model id> \
@@ -457,6 +462,12 @@ PYTHON SKILLS/cbma-review/scripts/run_stage.py REVIEW --stage <stage> --model <m
 ```
 
 Then do the stage's audit (below) yourself.
+
+**Desktop coding agents without a standalone judge CLI.** If `ledger.py check` reports
+that `claude`, `codex`, or `gemini` is not installed or signed in, give the user a clear
+choice before proceeding: either install and sign in to the CLI (fastest, lowest token
+usage) or run right now using the desktop agent's built-in subagents (see *Appendix:
+fallback without a judge CLI* below).
 
 **What the script's exit codes and summary mean:**
 - **0:** nothing the stage can batch is pending.

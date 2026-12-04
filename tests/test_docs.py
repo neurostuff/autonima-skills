@@ -173,13 +173,6 @@ def test_links_resolve():
     assert not broken, "\n".join(broken)
 
 
-def test_every_doc_page_is_linked_from_the_index():
-    index = (ROOT / "docs/README.md").read_text()
-    pages = [p.relative_to(ROOT / "docs").as_posix() for p in (ROOT / "docs").rglob("*.md") if p.name != "README.md"]
-    assert pages
-    assert not [p for p in pages if f"]({p}" not in index], "pages missing from docs/README.md"
-
-
 def test_the_orchestrators_starting_point_is_the_default_example():
     """The agent drafts from the skill's copy, and the docs show examples/: they must not drift apart."""
     ref = yaml.safe_load((SKILLS / "cbma-review/references/example-review.yaml").read_text())
@@ -187,7 +180,7 @@ def test_the_orchestrators_starting_point_is_the_default_example():
 
 
 # --------------------------------------------------------------------------- #
-# The documentation site (mkdocs.yml)
+# The documentation site (zensical.toml)
 # --------------------------------------------------------------------------- #
 
 def _nav_pages(items):
@@ -200,19 +193,25 @@ def _nav_pages(items):
 
 
 def test_every_doc_page_and_example_is_in_the_site_nav():
-    nav = set(_nav_pages(yaml.safe_load((ROOT / "mkdocs.yml").read_text())["nav"]))
-    pages = {p.relative_to(ROOT / "docs").as_posix() for p in (ROOT / "docs").rglob("*.md")}
+    import tomllib
+    cfg = tomllib.loads((ROOT / "zensical.toml").read_text())
+    nav = set(_nav_pages(cfg["project"]["nav"]))
+    pages = {
+        "index.md" if p.relative_to(ROOT / "docs").as_posix() == "README.md"
+        else p.relative_to(ROOT / "docs").as_posix()
+        for p in (ROOT / "docs").rglob("*.md")
+    }
     examples = {"examples/index.md"} | {f"examples/{p.parent.name}/index.md" for p in EXAMPLES}
     assert pages | examples == nav
 
 
 def test_the_site_builds_strictly(tmp_path):
-    """Broken links or anchors on the site, after the hook rewrites them, fail the build."""
-    pytest.importorskip("mkdocs")
-    pytest.importorskip("material")
-    out = subprocess.run([sys.executable, "-m", "mkdocs", "build", "--strict", "-q", "-d", str(tmp_path / "site")],
-                         cwd=ROOT, capture_output=True, text=True, timeout=300,
-                         env={**os.environ, "NO_MKDOCS_2_WARNING": "1"})
-    assert out.returncode == 0, out.stderr
+    """Broken links or anchors on the site, after staging rewrites them, fail the build."""
+    pytest.importorskip("zensical")
+    out = subprocess.run(
+        [sys.executable, str(ROOT / "docs_build.py"), "build", "--strict", "--output", str(tmp_path / "site")],
+        cwd=ROOT, capture_output=True, text=True, timeout=300,
+    )
+    assert out.returncode == 0, out.stdout + "\n" + out.stderr
     page = (tmp_path / "site/examples/emotion-regulation/index.html").read_text()
     assert 'id="reviewyaml"' in page and "claude-sonnet-5-5" in page

@@ -1150,13 +1150,13 @@ else $('objective').hidden = true;
 
 const judges = [...new Set(Object.values(D.judges || {}).flat())];
 const p = D.protocol || {};
-$('meta').append(
+$('meta').append(...[
   el('span', {}, `Protocol v${p.version ?? '-'}` + (p.amendments ? `, ${plural(p.amendments, 'amendment')}` : '')),
   el('span', {}, D.neurostore_search ? 'NeuroStore search' : 'PubMed search'),
   el('span', {}, D.records_mode ? 'Judged from NeuroStore records' : 'Judged from full texts'),
   judges.length ? el('span', {}, 'Judge: ' + judges.join(', ')) : null,
   D.generated_at ? el('span', {}, 'Generated ' + D.generated_at) : null
-);
+].filter(Boolean));
 
 // ---------------------------------------------------------------- PRISMA-style study selection funnel
 const st = D.status || {};

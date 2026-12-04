@@ -1516,6 +1516,41 @@ def cmd_lock(workspace: Path) -> dict:
     return {k: v for k, v in lock.items() if k != "files"} | {"files": len(files)}
 
 
+def find_cli(name: str, extra_dirs: Optional[List[Path]] = None) -> Optional[str]:
+    """Locate a CLI binary on PATH, falling back to common macOS/Linux user install dirs.
+
+    Desktop coding agents (Claude Desktop, Codex App, Antigravity) often launch subprocesses
+    with a stripped GUI PATH that omits Homebrew, ~/.local/bin, or npm/nvm global bins.
+    """
+    import shutil
+    hit = shutil.which(name)
+    if hit:
+        return hit
+    home = Path.home()
+    dirs: List[Path] = list(extra_dirs) if extra_dirs is not None else [
+        home / ".local" / "bin",
+        home / ".claude" / "local",
+        Path("/opt/homebrew/bin"),
+        Path("/usr/local/bin"),
+        home / ".npm-global" / "bin",
+        home / ".volta" / "bin",
+        home / ".bun" / "bin",
+        home / ".cargo" / "bin",
+    ]
+    if extra_dirs is None:
+        nvm = home / ".nvm" / "versions" / "node"
+        if nvm.is_dir():
+            for ver in sorted(nvm.iterdir(), reverse=True):
+                dirs.append(ver / "bin")
+    search_path = os.pathsep.join(str(d) for d in dirs if d.is_dir())
+    if not search_path:
+        return None
+    try:
+        return shutil.which(name, path=search_path)
+    except TypeError:
+        return None
+
+
 def cmd_check(rv: "Review", harness: str = "claude") -> dict:
     """Before registration: can everything this review.yaml will need be imported and run?
 
@@ -1575,11 +1610,14 @@ def cmd_check(rv: "Review", harness: str = "claude") -> dict:
         except neurostore.NeuroStoreError as exc:
             add("neurostore_query", False, str(exc))
     cli = {"claude": "claude", "codex": "codex", "gemini": "gemini"}[harness]
-    if not shutil.which(cli):
-        add("judge_cli", False, f"`{cli}` is not on PATH; judges run as `{cli}` sessions")
+    cli_path = find_cli(cli)
+    if not cli_path:
+        add("judge_cli", False,
+            f"`{cli}` is not on PATH; judges run as `{cli}` sessions "
+            "(install and sign in to the CLI, or use your desktop coding agent's built-in subagent fallback)")
     elif harness == "claude":
         try:
-            ok = subprocess.run([cli, "auth", "status"], capture_output=True, timeout=60).returncode == 0
+            ok = subprocess.run([cli_path, "auth", "status"], capture_output=True, timeout=60).returncode == 0
         except (OSError, subprocess.TimeoutExpired):
             ok = False
         add("judge_cli", ok, "logged in" if ok else
@@ -1608,7 +1646,7 @@ def cmd_check(rv: "Review", harness: str = "claude") -> dict:
                 "or set GEMINI_API_KEY")
     else:
         try:
-            proc = subprocess.run([cli, "login", "status"], capture_output=True, text=True, timeout=60)
+            proc = subprocess.run([cli_path, "login", "status"], capture_output=True, text=True, timeout=60)
             combined = (proc.stdout or "") + (proc.stderr or "")
             if proc.returncode == 0:
                 add("judge_cli", True, "logged in")

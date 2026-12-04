@@ -1,121 +1,84 @@
 # How it works
 
-A review has three kinds of participant:
-- **You** decide the question, the criteria and the targets, and check the judgments.
-- **The agent you talk to** (the *orchestrator*) plans the review with you, runs each
-  stage, reads the reports, and asks you when something needs a decision. It does not
-  judge studies itself.
-- **The judges** make every judgment. Each is a fresh session of your agent's CLI. It is
-  given one batch, the stage's skill and the complete inputs, with no tools, and it
-  returns one JSON response.
+A Synthesizer review splits responsibilities across three roles:
 
-Scripts in between do everything that must not depend on memory or good intentions:
-- the search, with counts that must add up;
-- normalizing articles;
-- validating each judge's response against its inputs;
-- writing decisions;
-- the export.
+- **You** set the scientific question, eligibility criteria, and meta-analytic targets, then audit the results.
+- **The orchestrator** (the agent session you chat with) helps plan the review, launches each stage, reads summary reports, and stops to ask whenever a scientific or protocol decision comes up. It doesn't screen or extract papers itself.
+- **The judges** make the actual screening, extraction, and selection calls. Each judge is a fresh, tool-free headless session of your coding agent's CLI. It receives one batch of items, the stage's skill instructions, and the full inputs, then returns a single JSON response.
+
+Between those sessions, small deterministic Python scripts handle everything that shouldn't depend on LLM memory: running complete searches where retrieved counts match reported totals, normalizing full-text articles and tables, validating every judge's JSON against its inputs, writing accepted decisions, and exporting coordinates to NiMARE.
 
 ## The stages
 
 | Stage | Default mode (NeuroStore records) | PubMed modes |
 |---|---|---|
-| 1. Search | NeuroStore's index, then each study's PubMed record | PubMed, complete and de-duplicated |
-| 2. Abstract screening | judges, 25 abstracts per batch | the same |
-| 3. Retrieval | NeuroStore's record of each study, with its analyses | each article, from PMC and your folders |
-| 4. Full-text screening | judges read each study's record and, in one pass, decide its criteria **and** select its analyses for each target (combined mode), two studies per batch | judges, two articles per batch |
-| 5. Coordinates | NeuroStore's, already extracted | NeuroStore's where it has the study; judges extract the rest from tables |
-| 6. Analysis selection | done in stage 4 | one judge per study, for each analysis × target |
-| 7. Meta-analysis | NiMARE, one map per target | the same |
+| 1. Search | Searches NeuroStore's index, then fetches PubMed metadata for those PMIDs | Runs a complete, de-duplicated PubMed search |
+| 2. Abstract screening | Judges evaluate 25 abstracts per batch | Same |
+| 3. Retrieval | Pulls NeuroStore's structured record and analyses for each study | Gathers full-text articles from PMC and any local folders you provide |
+| 4. Full-text screening | Judges read each study's record and decide eligibility **and** target selection in a single pass (combined mode), 2 studies per batch | Judges read 2 full articles per batch |
+| 5. Coordinates | Imported directly from NeuroStore | Uses NeuroStore where available; judges extract the rest from article tables |
+| 6. Analysis selection | Completed during stage 4 | One judge per study evaluates every analysis × target pair |
+| 7. Meta-analysis | NiMARE fits one map per target | Same |
 
-The mode is chosen in planning; [Choosing a mode](modes.md) compares them. You can also mix: NeuroStore search with full text, or
-records with PMC as a fallback for studies NeuroStore has no record of. See
-[NeuroStore](guide/neurostore.md) and [Full text](guide/full-text.md).
+You pick a mode during planning—[Choosing a mode](modes.md) compares all four. You can also blend them, such as reading NeuroStore records first and falling back to PMC articles for studies NeuroStore hasn't annotated yet (see [NeuroStore](guide/neurostore.md) and [Full text](guide/full-text.md)).
 
 ## The judges
 
-A judge sees only what the stage gives it. That is:
-- the stage's skill, which says how to apply criteria and what to answer;
-- the numbered criteria;
-- the batch's complete inputs: abstracts, a record, an article and its tables, or a study's
-  analyses.
+Each judge only sees the context handed to its batch: the stage skill instructions, your numbered criteria, and the batch's inputs (abstracts, NeuroStore records, normalized articles and tables, or extracted analyses). It has no tools to browse the web or open other files, and it produces one structured reply.
 
-It cannot search, browse or read files, and it answers once. The judge's model and
-reasoning effort are fixed per stage and registered with the protocol, so a review never
-switches judges midway. See [Harnesses and judges](reference/harnesses.md).
+The judge model and reasoning effort are fixed per stage and saved in the registered protocol so a review never quietly switches models halfway through (see [Harnesses and judges](reference/harnesses.md)).
 
-**The cost is in your subscription.** Judges run under your CLI's own login, as ordinary
-sessions of it. There is no API key, and no separate bill. They do count toward your plan's
-usage limits. A runner that hits one stops cleanly, and you resume after the reset
-([Running a review](guide/running.md#usage-limits)).
+**Subscription billing.** Judges run through your CLI's normal login, so you don't need an API key and won't receive a separate bill. They do count toward your plan's rolling usage limits alongside your main chat session. If a runner hits a cap, it stops cleanly so you can resume after the reset ([Running a review](guide/running.md#usage-limits)).
 
 ## The ledger
 
-`ledger.py` is the only writer of decisions. A judge's response is checked before anything
-is recorded:
-- every item in the batch is answered;
-- every criterion is given a state: `met`, `not_met` or `unclear`;
-- an include has every inclusion criterion met;
-- a full-text include quotes its evidence.
+`ledger.py` is the only script that writes accepted decisions. Before recording anything from a judge's response, it verifies that:
 
-Anything that fails stays **pending** and is retried, up to three attempts. Each quote is
-also matched against the text the judge read. A quote not found there is recorded with the
-decision, and the review page puts those decisions first. Coordinates a
-judge extracts are checked against the table they came from: a point whose x, y and z are
-not in its table row is dropped, and listed as dropped in the export. Four rules
-follow:
-- **A failure is never a decision.** A timeout, malformed output or a rejected item is
-  retried, never counted as an exclusion.
-- **Unavailable is not excluded.** A study with no text or record is reported as not
-  retrieved, separately in PRISMA.
-- **A missing selection is never `false`.** An analysis without a selection decision is left
-  out of the export, never exported as excluded.
-- **Every decision records who made it:** the harness, model, effort and transport, for
-  example `claude-code/claude-sonnet-5-5/effort-low/single-response-v3`.
+- every item in the batch received an answer;
+- every criterion was explicitly marked `met`, `not_met`, or `unclear`;
+- any `include` decision has every inclusion criterion marked `met`;
+- any full-text `include` supplies supporting evidence quotes.
+
+Items that fail validation—or time out—stay **pending** and are retried up to three times. For full-text screening, the ledger also checks each quoted excerpt against the text the judge read; if a quote doesn't match, it's flagged on the decision and surfaced at the top of the review page. When judges extract coordinates from tables, every `(x, y, z)` focus is checked against its source table row—points that don't appear there are dropped and reported in the export summary.
+
+Four safeguards follow directly from this design:
+
+- **Execution errors stay pending.** A timeout, malformed JSON, or rejected output is retried rather than recorded as an exclusion.
+- **Unavailable papers are tracked separately.** If no text or NeuroStore record exists for a study, PRISMA counts it as "not retrieved" instead of excluded.
+- **Missing selections aren't coerced to `false`.** Any analysis lacking a valid selection decision is omitted from the export rather than marked excluded.
+- **Full provenance on every row.** Each decision records the exact harness, model, reasoning effort, and transport that produced it—for example, `claude-code/claude-sonnet-5-5/effort-low/single-response-v3`.
 
 ## The protocol
 
-`review.yaml` holds the question, the search, the criteria for each stage and the targets.
-It takes effect only once **registered** as `protocol/v001.json`, and the agent registers
-it only when you confirm the numbered criteria.
-- **Before anything is judged,** revising is free: the agent registers the next version.
-- **After the first judgment,** a change is an **amendment** that only you can make:
-  `ledger.py amend`, in your own terminal, with a reason. It shows the difference and
-  how many decisions it re-opens, and asks you to type to confirm.
+`review.yaml` defines your question, search query, stage criteria, sources, and meta-analytic targets. Nothing can be judged until you confirm the numbered criteria and the agent registers the file as `protocol/v001.json`.
 
-Every version is kept and chained to the one before by hash, and the results carry the
-whole record.
+- **Before the first judgment,** edits are free—the agent simply registers an updated version.
+- **Once judging has begun** (including during a pilot), changing `review.yaml` requires an **amendment**. Only you can run `ledger.py amend` in your own terminal, with a written `--reason`. It prints a diff, shows exactly how many existing decisions will re-open, and asks you to type confirmation.
 
-**What a change re-opens.** Each decision stores two hashes. A *criteria hash* covers the
-stage's criteria, instructions and skill text. An *input hash* covers what the judge read.
-A decision stays valid only while both match, so a change re-opens exactly the decisions it
-could have affected:
+Every protocol version is preserved and hash-chained to the one before it, and the final results include the complete amendment history.
 
-| You change | Re-opened |
+**Selective invalidation.** Every saved decision stores two hashes: a *criteria hash* (covering the stage's criteria, instructions, and skill file) and an *input hash* (covering the exact text or analyses the judge read). A decision stays valid as long as both hashes match, so an amendment only re-opens what it actually affects:
+
+| What you changed | What re-opens |
 |---|---|
-| an abstract criterion | abstract decisions only (criteria IDs are numbered per stage) |
-| a full-text criterion | full-text decisions |
-| a target's criteria | that stage's selection decisions |
-| a study's text or record | that study's decisions from that stage on |
+| An abstract criterion | Abstract decisions only (criteria IDs are numbered independently per stage) |
+| A full-text criterion | Full-text decisions |
+| A target's criteria | Selection decisions |
+| A study's full text or NeuroStore record | That study's decisions from that stage onward |
 
-The full table is in the
-[specification](../skills/cbma-review/references/review-spec.md#how-changes-propagate).
+See [How changes propagate](../skills/cbma-review/references/review-spec.md#how-changes-propagate) for the full invalidation matrix.
 
 ## The package lock
 
-`install.sh` records every installed skill, script and judge setting, and the interpreter,
-in `.synthesizer.lock`. `ledger.py status` names any file edited since. The agent is
-told never to edit the package, and in Claude Code the installed settings deny it. A change
-to a judge's skill re-opens every decision of its stage, so finish a review on the version
-it started with.
+When you run `install.sh`, Synthesizer hashes every installed skill, script, and judge setting—plus your Python interpreter path—into `.synthesizer.lock`. Running `ledger.py status` reports if any of those files have changed since installation. In Claude Code, `.claude/settings.json` also blocks the agent from editing installed skills or agent files directly. Because modifying a judge skill invalidates every decision for that stage, it's best to finish active reviews before updating the package.
 
 ## What you get
 
-`REVIEW/results/` holds:
-- PRISMA counts, every criterion and the protocol record;
-- a NiMADS studyset and annotation;
-- NiMARE's maps, one folder per target;
-- the results page, `report.html`.
+Inside `REVIEW/results/`, you'll find:
 
-The decisions themselves are in `REVIEW/decisions/`, with every judge's raw response under
-`REVIEW/work/`. See [The review folder](reference/review-folder.md).
+- PRISMA counts (`prisma.json`), numbered criteria (`criteria.json`), and the full protocol history;
+- a standard NiMADS studyset and annotation (`nimads/`);
+- NiMARE statistical maps and summaries for each target (`meta/<target>/`);
+- a self-contained interactive report (`report.html`).
+
+All individual decisions live in `REVIEW/decisions/`, and every judge's raw input hashes and CLI outputs are archived under `REVIEW/work/`. See [The review folder](reference/review-folder.md) for the full directory map.

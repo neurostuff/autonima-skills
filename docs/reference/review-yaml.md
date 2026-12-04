@@ -1,62 +1,52 @@
 # `review.yaml`
 
-`review.yaml` is the review's protocol: the question, the search, the criteria for each
-stage, the sources, the targets and the meta-analysis. The agent drafts it with you in
-planning. You can also write one from an [example](../../examples/).
+`review.yaml` holds your review protocol: the research question, search query, screening criteria, text sources, meta-analytic targets, and NiMARE settings. Usually your agent drafts it with you during planning, though you can also start by copying one of the [examples](../../examples/).
 
-**The full specification**, with every key and its default, is
-[review-spec.md](../../skills/cbma-review/references/review-spec.md). This page is a map
-of it.
+This page gives you a quick map of the structure. For every key and default value, see the full specification in [review-spec.md](../../skills/cbma-review/references/review-spec.md).
 
-`ledger.py init` validates the file, and **unknown keys are errors** at every level, so a
-typo fails loudly instead of being ignored. Comments are not part of the protocol; every
-other change is.
+`ledger.py init` validates the entire file and rejects any unknown keys so typos fail immediately instead of slipping through silently. YAML comments aren't hashed into the protocol, whereas every other edit counts as a protocol change.
 
 ## Top-level keys
 
-| Key | Holds | Notes |
+| Key | What it configures | Notes |
 |---|---|---|
-| `name` | a short identifier | used in output names |
-| `objective` | what the meta-analysis is for | **required**; shown to every judge |
-| `judges` | `harness` and `model` | registered, and enforced by `run_stage.py` ([Harnesses](harnesses.md#the-judges-model)) |
-| `search` | `query`, `date_from`, `date_to`, `pmids`, `pmids_file`, `email`, `neurostore` | leave the dates out for all years ([NeuroStore search](../guide/neurostore.md#search)) |
-| `screening.abstract` | `inclusion` (required), `exclusion`, `objective`, `instructions` | lenient: exclude only on what the abstract clearly shows |
-| `screening.fulltext` | the same, plus `text` and `select_analyses` | strict: include only when every inclusion criterion is met |
-| `fulltext.sources` | a list of `pmc`, `local` and `neurostore` sources, tried in order | [Full text](../guide/full-text.md#sources), [records](../guide/neurostore.md#records-instead-of-full-text) |
-| `extraction` | `drop_unverified`, `instructions`, `records`, `neurostore` | `neurostore` takes NeuroStore's analyses instead of judged extraction |
-| `selection` | `global`, `targets`, `instructions`, `text` | one target per map ([Planning](../guide/planning.md#targets)) |
-| `meta` | `estimator`, `corrector`, `estimator_args`, `corrector_args`, `unknown_space` | defaults: `mkdadensity`, `fdr`, `mni` |
+| `name` | Short project identifier | Used in output titles and filenames |
+| `objective` | Plain-English statement of the meta-analysis goal | **Required**; shown to every judge |
+| `judges` | `harness` and `model` | Registered in the protocol and enforced by `run_stage.py` ([Harnesses](harnesses.md#the-judges-model)) |
+| `search` | `query`, `date_from`, `date_to`, `pmids`, `pmids_file`, `email`, `neurostore` | Omit dates to search all publication years ([NeuroStore search](../guide/neurostore.md#search)) |
+| `screening.abstract` | `inclusion` (required), `exclusion`, `objective`, `instructions` | Keep lenient: exclude only when the abstract clearly fails |
+| `screening.fulltext` | Same fields, plus `text` and `select_analyses` | Strict: include only when every inclusion criterion is met |
+| `fulltext.sources` | Ordered list of `neurostore`, `local`, and `pmc` sources | Tried in order ([Full text](../guide/full-text.md#sources), [records](../guide/neurostore.md#records-instead-of-full-text)) |
+| `extraction` | `drop_unverified`, `instructions`, `records`, `neurostore` | Setting `neurostore` imports NeuroStore coordinates instead of running extraction judges |
+| `selection` | `global`, `targets`, `instructions`, `text` | One target per brain map ([Planning](../guide/planning.md#targets)) |
+| `meta` | `estimator`, `corrector`, `estimator_args`, `corrector_args`, `unknown_space` | Defaults: `mkdadensity`, `fdr`, `mni` |
 
 ## Criteria IDs
 
-`init` numbers the criteria per stage, and prints them:
+`ledger.py init` assigns numbered IDs independently per stage and saves them to `results/criteria.json`:
 
-| Where | IDs |
+| Section | Assigned IDs |
 |---|---|
-| `screening.abstract`, `screening.fulltext` | `I1, I2, ...` and `E1, E2, ...`, separately per stage |
+| `screening.abstract`, `screening.fulltext` | `I1, I2, ...` and `E1, E2, ...` (numbered separately for each stage) |
 | `selection.global` | `GI1, ...` and `GE1, ...` |
-| each target | `I1, ...` and `E1, ...` within the target |
+| Each target in `selection.targets` | `I1, ...` and `E1, ...` within that target |
 
-`results/criteria.json` keeps them. Adding an abstract criterion never renumbers the
-full-text ones.
+Because numbering is independent per stage, adding an abstract criterion won't renumber your full-text rules.
 
-**Criteria and instructions differ.** A criterion is true or false of a study or an
-analysis, and each one gets a state (`met`, `not_met`, `unclear`). An instruction tells the
-judge how to read the criteria. "Either an activation or a deactivation qualifies" is an
-instruction; as a criterion it could only ever block an include.
+**Criteria vs. instructions:** A criterion should be a yes/no statement about a study or analysis so the judge can score it `met`, `not_met`, or `unclear`. Guidance on *how* to interpret rules—like *"Either an activation or a deactivation qualifies"*—belongs in `instructions`. Putting interpretive guidance under `inclusion` can block valid includes.
 
 ## The modes, in keys
 
-| Mode | Keys |
+| Mode | Required keys |
 |---|---|
-| **NeuroStore records, combined** (the default) | `search.neurostore`; `fulltext.sources: [{type: neurostore}]`; `extraction.neurostore: {}`; `screening.fulltext.select_analyses: true` |
-| NeuroStore records, two passes | the same, without `select_analyses`; selection is its own stage |
-| NeuroStore records, with an article fallback | `fulltext.sources: [{type: neurostore}, {type: pmc}]`, and any `local` folders |
+| **NeuroStore records, combined** (default) | `search.neurostore`; `fulltext.sources: [{type: neurostore}]`; `extraction.neurostore: {}`; `screening.fulltext.select_analyses: true` |
+| NeuroStore records, two passes | Same as above, omitting `select_analyses` so selection runs as its own stage |
+| NeuroStore records with article fallback | `fulltext.sources: [{type: neurostore}, {type: pmc}]` (plus any `local` folders) |
 | NeuroStore search, full text | `search.neurostore`; `fulltext.sources: [{type: pmc}, ...]`; `extraction.neurostore: {}` |
-| PubMed, NeuroStore's coordinates | no `search.neurostore`; `fulltext.sources: [{type: pmc}, ...]`; `extraction.neurostore: {fallback: judged}` |
-| PubMed, judged extraction | no `search.neurostore`, no `extraction.neurostore` |
+| PubMed with NeuroStore's coordinates | No `search.neurostore`; `fulltext.sources: [{type: pmc}, ...]`; `extraction.neurostore: {fallback: judged}` |
+| PubMed with judged extraction | Neither `search.neurostore` nor `extraction.neurostore` |
 
-Each mode has an example: [examples/](../../examples/).
+You can copy working versions of each setup from [examples/](../../examples/).
 
 ## The smallest records review
 
@@ -87,7 +77,5 @@ selection:
 
 ## Changing it
 
-- **Before anything is judged:** edit it, and the agent registers the next version.
-- **After the first judgment:** an amendment, which you run (`ledger.py amend REVIEW
-  --reason "..."`). It re-opens exactly the decisions the change could affect; see
-  [How changes propagate](../../skills/cbma-review/references/review-spec.md#how-changes-propagate).
+- **Before anything has been judged:** edit `review.yaml` freely, then let the agent register the updated version.
+- **After the first judgment (including a pilot):** run `ledger.py amend REVIEW --reason "..."` in your own terminal. Only decisions affected by your change are re-opened; see [How changes propagate](../../skills/cbma-review/references/review-spec.md#how-changes-propagate).

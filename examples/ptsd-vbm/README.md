@@ -1,28 +1,23 @@
-# Gray matter in PTSD (a clinical review, the default mode)
+# Gray matter in PTSD (clinical structural review, default mode)
 
-A clinical, structural review: voxel-based morphometry (VBM) studies comparing gray matter
-in people with post-traumatic stress disorder against controls, in two maps:
-- PTSD < controls;
-- PTSD > controls.
+This example runs a clinical, structural neuroimaging meta-analysis: voxel-based morphometry (VBM) studies comparing gray matter volume or density between people with post-traumatic stress disorder (PTSD) and control groups, split into two directional maps:
 
-This is a real review, planned by a user new to the package, and scored against
-NeuroMetaBench's expert meta-analysis of gray matter in PTSD. It shows the default mode on
-between-group contrasts of structural images, not only on task activation. At 78 records,
-it is also the smallest of the benchmark reviews, which makes it a good first run.
+- `ptsd_lt_controls` (PTSD < controls)
+- `ptsd_gt_controls` (PTSD > controls)
 
-**Mode:** NeuroStore records, with screening and selection in one pass, the default. See
-[Choosing a mode](../../docs/modes.md).
+Like the emotion regulation example, this is a real review planned by a first-time user and benchmarked against NeuroMetaBench's expert meta-analysis. It illustrates how the default NeuroStore records mode handles structural between-group contrasts—and because the search returns just 78 records, it's also the fastest benchmark example to try as a first run.
 
-The search stops at 2020 (`date_to`), to match the published meta-analysis. Drop it for a
-current review.
+**Mode:** NeuroStore records with combined screening and selection (default; see [Choosing a mode](../../docs/modes.md)).
+
+Note that `search.date_to` stops at 2020 to match the published benchmark meta-analysis—delete that line if you want an up-to-date review.
 
 ## What it found
 
-| | Studies |
+| Stage | Studies |
 |---|---|
 | Found in NeuroStore | 78 |
 | Passed abstract screening | 45 |
-| Had a NeuroStore record | 42 (3 without one: reported as not retrieved) |
+| Had a NeuroStore record | 42 (3 lacked a record and were reported as not retrieved) |
 | Included | 22 |
 
 | Target | Studies | Analyses |
@@ -30,25 +25,21 @@ current review.
 | `ptsd_lt_controls` | 17 | 20 |
 | `ptsd_gt_controls` | 3 | 3 |
 
-Three studies are too few for a stable map, and the experts' meta-analysis has no
-PTSD > controls map to compare with. So only PTSD < controls is scored below.
+Three studies are too few for a reliable CBMA map (and the expert benchmark has no PTSD > controls map), so only `ptsd_lt_controls` is scored below.
 
 ## Against the benchmark
 
-The comparison is with the experts' meta-analysis in NeuroMetaBench (21 included studies),
-and with autonima's NeuroStore run on the same benchmark, which read full text:
+Compared with NeuroMetaBench's expert PTSD VBM meta-analysis (21 included studies) and autonima's full-text NeuroStore run:
 
-| | This review | autonima, NeuroStore with full text |
+| Metric | This review | autonima (NeuroStore + full text) |
 |---|---|---|
-| Experts' studies the search found | 0.95 | 0.86 |
+| Experts' studies found by search | 0.95 | 0.86 |
 | Experts' studies included | 0.71 | 0.81 |
-| Share of included studies the experts also included | 0.68 | 0.71 |
-| Map correlation with the experts' map (PTSD < controls) | **0.87** | 0.83 |
+| Share of included studies also in expert review | 0.68 | 0.71 |
+| Map correlation (PTSD < controls) | **0.87** | 0.83 |
 | Overlap of significant voxels (Dice) | **0.57** | 0.51 |
 
-The map is closer to the experts' than autonima's, from fewer of their studies. Two later
-versions of this review, by the same user, included more studies (20 and 23 in the map); their
-maps scored r 0.85 and 0.80.
+Even with slightly fewer included studies than autonima, this map tracked the expert meta-analysis more closely. Two later iterations by the same user brought in more studies (20 and 23 in the final map) and scored *r* = 0.85 and 0.80.
 
 ## Run it
 
@@ -56,15 +47,12 @@ maps scored r 0.85 and 0.80.
 mkdir ptsd_vbm && cp synthesizer/examples/ptsd-vbm/review.yaml ptsd_vbm/
 ```
 
+Then ask your agent:
+
 > Use the cbma-review skill on ./ptsd_vbm. Go through the review.yaml with me, then pilot.
 
-## Change it for your question
+## Adapting it for your question
 
-- **Another disorder or measure:** the search terms, the population criteria, and the
-  targets' descriptions. The structure stays: one target per direction of the
-  patients-versus-controls contrast.
-- **Small-volume correction:** this review excludes ROI and small-volume-corrected
-  analyses. NeuroStore's records state where the model was fit and where inference was
-  done separately, so a criterion can name which one it means.
-- **Trauma-exposed controls:** the targets accept healthy or trauma-exposed controls. To
-  separate them, make one target per control group.
+- **Another clinical population or modality:** Swap out the search terms, population criteria, and target descriptions while keeping the same two-target directional layout (patients < controls and patients > controls).
+- **Small-volume correction (SVC):** This protocol excludes ROI and SVC analyses. Because NeuroStore records report where the model was fit separately from where inference was performed, your criteria can explicitly rule out SVC.
+- **Control groups:** Right now, both healthy and trauma-exposed controls are accepted together. If you want to separate them, define distinct targets for each control comparison.

@@ -1,0 +1,17 @@
+{
+  "name": "synthesizer",
+  "displayName": "Synthesizer",
+  "version": "0.1.0",
+  "description": "Coordinate-based neuroimaging meta-analysis (CBMA) as an auditable systematic review, from search and screening through NiMARE brain maps.",
+  "author": {
+    "name": "Neurostuff",
+    "url": "https://github.com/neurostuff"
+  },
+  "homepage": "https://neurostuff.github.io/synthesizer/",
+  "repository": "https://github.com/neurostuff/synthesizer",
+  "suggestedPrompts": [
+    "Use the cbma-review skill to plan a meta-analysis of emotion regulation in ./emotion_regulation",
+    "Continue the review in ./emotion_regulation",
+    "Open the review page for ./emotion_regulation"
+  ]
+}

@@ -257,7 +257,9 @@ def main(argv=None) -> int:
         if args.harness != "claude":
             ap.error(f"--model is required with --harness {args.harness} (or set judges.model in review.yaml)")
         args.model = DEFAULT_CLAUDE_JUDGE
-    args.cli = args.cli or args.harness
+    if not args.cli:
+        resolved = ledger.find_cli(args.harness)
+        args.cli = shlex.quote(resolved) if resolved else args.harness
     # The workspace's own settings (walking up from the review folder), wherever the runner is started from.
     args.agents_dir = ledger.find_workspace(review) / ".claude" / "agents"
     args.max_thinking_tokens = None

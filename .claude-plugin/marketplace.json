@@ -1,0 +1,18 @@
+{
+  "name": "synthesizer",
+  "owner": {
+    "name": "Neurostuff"
+  },
+  "metadata": {
+    "description": "Coordinate-based neuroimaging meta-analysis (CBMA) as an auditable systematic review, from search and screening through NiMARE brain maps.",
+    "version": "0.1.0"
+  },
+  "plugins": [
+    {
+      "name": "synthesizer",
+      "description": "Coordinate-based neuroimaging meta-analysis (CBMA) as an auditable systematic review, from search and screening through NiMARE brain maps.",
+      "version": "0.1.0",
+      "source": "./"
+    }
+  ]
+}
