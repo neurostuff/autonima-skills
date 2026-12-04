@@ -1,5 +1,5 @@
-# Builds the documentation site on every pull request (strict: a broken link or anchor fails
-# it), and publishes it to GitHub Pages from main.
+# Builds the documentation site with Zensical on every pull request (strict: a broken link or
+# anchor fails it), and publishes it to GitHub Pages from main.
 name: docs
 
 on:
@@ -18,13 +18,11 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    env:
-      NO_MKDOCS_2_WARNING: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - name: Build the site
-        run: uv run --frozen --group docs mkdocs build --strict
+        run: uv run --frozen --group docs python docs_build.py build --strict
       - name: Check the docs against the package
         run: uv run --frozen --group test --group docs pytest tests/test_docs.py -q
       - uses: actions/upload-pages-artifact@v3

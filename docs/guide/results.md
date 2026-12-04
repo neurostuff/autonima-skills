@@ -1,7 +1,6 @@
 # Results
 
-When selection is done, the agent exports the review, fits the maps and writes the results
-page. You can run each step yourself, from the workspace; the commands are below.
+Once analysis selection wraps up, the agent exports your verified coordinates, fits the NiMARE meta-analyses, and builds the interactive results page. You can also run any of these three steps directly from your workspace terminal.
 
 ## Export
 
@@ -9,18 +8,15 @@ page. You can run each step yourself, from the workspace; the commands are below
 .venv/bin/python synthesizer/skills/cbma-review/scripts/ledger.py export REVIEW
 ```
 
-This writes `results/nimads/studyset.json` and `annotation.json`, in the NiMADS format
-NiMARE and Neurosynth Compose read. What goes in:
-- **studies:** those included at full text;
-- **coordinates:** those verified against their table row, or NeuroStore's;
-- **the annotation:** one true/false column per target. An analysis without a selection
-  decision is left out, never exported as false.
+This writes `results/nimads/studyset.json` and `results/nimads/annotation.json` in NiMADS format—the standard JSON schema read by NiMARE and Neurosynth Compose. The export includes:
 
-The export report's `dropped` lists what the checks removed: unverified points, and
-analyses left with none.
+- **Studies:** every paper included at full text;
+- **Coordinates:** all points verified against their table rows (or imported from NeuroStore);
+- **Annotations:** one boolean column per target. Any analysis missing a selection decision is left out of the annotation rather than quietly marked `false`.
 
-The export refuses while any study is pending. For a pilot, `--allow-pending` exports the
-finished studies only; say so wherever you show those maps.
+Check the `dropped` field in the export output to see any unverified points (or analyses left with zero valid points) that the verification checks filtered out.
+
+By default, `export` refuses to run while any study is still pending. During a pilot, pass `--allow-pending` to export only completed studies—just be sure to note that those maps are from an incomplete sample.
 
 ## Meta-analysis
 
@@ -28,22 +24,12 @@ finished studies only; say so wherever you show those maps.
 .venv/bin/python synthesizer/skills/cbma-nimare/scripts/run_meta.py REVIEW
 ```
 
-- **One analysis per target,** with the estimator and corrector in `review.yaml` `meta:`.
-  The default is MKDA density with FDR. `--estimator` and `--corrector` override them for
-  one run.
-- **Targets with fewer than 10 studies are skipped,** and the reason is recorded. CBMA is
-  unstable below about 10 to 17 studies. `--min-studies` changes the threshold.
-- **Points with no stated coordinate space are fitted as MNI.** Each `summary.json` counts
-  them. `meta: unknown_space: exclude` (or `--unknown-space exclude` for one run) leaves
-  their analyses out instead, as a sensitivity check.
-- **Outputs** go to `results/meta/<target>/`: NiMARE's maps, and a `summary.json` with the
-  study and analysis counts.
+- **One fit per target:** uses the estimator and multiple-comparisons corrector configured under `meta:` in `review.yaml` (MKDA density with FDR correction by default). Pass `--estimator` or `--corrector` to run a quick sensitivity check without changing `review.yaml`.
+- **Small targets are skipped automatically:** any target with fewer than 10 included studies is skipped with a note in `summary.json`, since CBMA convergence maps are generally unstable below roughly 10–17 studies. You can change that cutoff with `--min-studies`.
+- **Unstated coordinate spaces:** points from papers that never stated MNI vs. Talairach are fitted as MNI by default (matching standard NiMARE behavior), and each target's `summary.json` records how many analyses and points fell into that bucket. To run a sensitivity analysis excluding them, set `meta: unknown_space: exclude` in `review.yaml` or pass `--unknown-space exclude` for a single run.
+- **Output files:** statistical NIfTI maps (`*.nii.gz`) and a `summary.json` with study and analysis counts are written to `results/meta/<target>/`.
 
-Before interpreting a map, check two things:
-- **Mixed spaces:** NiMARE transforms Talairach to MNI.
-- **Over-weighted studies:** whether one study supplies many of a target's analyses.
-
-The review page's Targets tab shows both.
+Before interpreting your maps, check two common CBMA pitfalls on the review page's **Targets** tab: whether a target mixes MNI and Talairach coordinates (NiMARE converts Talairach to MNI automatically), and whether a single paper is contributing a disproportionate share of a target's analyses.
 
 ## The results page
 
@@ -51,42 +37,26 @@ The review page's Targets tab shows both.
 .venv/bin/python synthesizer/skills/cbma-nimare/scripts/report.py REVIEW
 ```
 
-`results/report.html` is one self-contained page:
-- **the flow of studies,** stage by stage, with what was excluded and what was unavailable.
-  In a records review, it also says how many studies were judged from records, and why the
-  others had none;
-- **each target's map** in NiiVue over the MNI152 template, as Neurosynth Compose shows
-  maps:
-  - the FDR-corrected z map, thresholded at its lowest significant z;
-  - the uncorrected map one click away;
-  - a threshold slider, cluster outlines and a crosshair readout;
-- **the significant clusters,** each linked to its peak, and the studies and analyses in
-  each map;
-- **the method:** the search, protocol version, judges, every criterion, and NiMARE's
-  description of the analysis.
+This builds `results/report.html`, a single self-contained HTML page you can open locally, print, or email to collaborators (you can also download the exact same file from the **Export HTML** button inside `review_page.py`):
 
-Everything is embedded except NiiVue itself, which loads from cdn.jsdelivr.net. The page
-needs a connection the first time it opens, and a browser with WebGL 2. `--map uncorrected`
-shows the uncorrected map first.
+- **Convergence maps:** an interactive multi-map NiiVue brain viewer overlaid on MNI152. Use the checkboxes in the right-hand **Maps** panel (or **Overlay all**) to display multiple targets at once in distinct colors with adjustable opacity, switch between **FDR corrected** and **Uncorrected** z-maps, move the **Threshold z** slider, toggle **Cluster outlines**, **Negative values**, and **Crosshair**, or click **Save PNG**.
+- **Cluster report & Contributing studies:** expandable accordions right below the viewer for the active target—select any cluster peak row to snap the NiiVue crosshair straight to its MNI coordinates, or browse every study and analysis contributing to the map.
+- **Study selection:** a PRISMA-style funnel showing records identified, abstract screening, retrieval (including reasons for missing NeuroStore records), full-text inclusion, and stage-by-stage exclusion breakdowns by criterion.
+- **Method & protocol:** an expandable section holding the search query, protocol version, judge model, every numbered criterion, and NiMARE's methods boilerplate.
+- **Dark mode & print layout:** toggle light/dark themes or click **Print** for a clean formatted handout.
 
-**In Claude,** the agent publishes it as a private artifact (`report.py --artifact` writes
-the artifact form), so you get a link you can open anywhere and share when you choose.
-Elsewhere, it opens the file in your browser.
+All maps, templates, and fonts are embedded directly in the HTML file; only the NiiVue viewer library loads from `cdn.jsdelivr.net`, so you'll need an internet connection on first open and a browser with WebGL 2. Pass `--map uncorrected` if you'd like the page to open on the uncorrected z-map first.
+
+In Claude, the agent can also run `report.py --artifact` (writing `results/report_artifact.html`) and publish it as a private Claude Artifact with a shareable link. In other harnesses, it opens `results/report.html` locally.
 
 ## What to report
 
-`ledger.py status` writes `results/prisma.json`, which holds:
-- the counts for a PRISMA flow diagram;
-- not-retrieved studies, counted apart from exclusions;
-- every protocol version, with its reason and the number of judgments it made.
+Running `ledger.py status` generates `results/prisma.json`, which holds your PRISMA flow counts (keeping not-retrieved papers separate from scientific exclusions) along with every protocol version, amendment reason, and judgment count. Combined with `results/criteria.json`, `review.yaml`, and `protocol/`, you have everything needed for a transparent methods section.
 
-`results/criteria.json` holds every numbered criterion. Together with `review.yaml` and
-`protocol/`, they are what a methods section needs.
+When publishing or sharing your maps, include:
 
-State, wherever you use the maps:
-- **the judges' model and harness:** in every decision, and on the results page;
-- **any amendment,** and what it re-opened;
-- **studies not retrieved,** and, in the records mode, how many had no NeuroStore record;
-- **points fitted as MNI** for want of a stated space;
-- **your audit:** for each group you checked, how many decisions you read and how many you
-  agreed with ([Auditing a complete run](pilot.md#auditing-a-complete-run)).
+- the judge harness, model, and effort levels (recorded on every decision and shown on the results page);
+- any protocol amendments and how many decisions they re-opened;
+- the number of unavailable papers (and, in records mode, how many lacked a NeuroStore record);
+- how many points were fitted as MNI because their paper didn't state a coordinate space;
+- your audit counts with denominators—for each group you sampled on the review page, report how many decisions you inspected and how many you agreed with ([Auditing a complete run](pilot.md#auditing-a-complete-run)).

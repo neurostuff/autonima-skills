@@ -1,109 +1,85 @@
 # Full text
 
-Judges read articles when you chose a PubMed mode, or NeuroStore with full text instead
-of records. In the records mode, articles are only a fallback for studies NeuroStore has
-no record of. This page covers where articles come from and what the judges see of them.
+Judges read full articles whenever you pick a PubMed mode or "NeuroStore with full text." In the default NeuroStore records mode, articles are only fetched if you add an optional fallback for studies lacking a NeuroStore record (or when reparsing a flagged paper).
 
 ## Sources
+
+Configure where full articles come from under `fulltext.sources` in `review.yaml`:
 
 ```yaml
 fulltext:
   sources:
-    - type: local                     # a folder of papers you already have
+    - type: local                     # a folder of papers you already downloaded
       name: publisher_html
-      path: /data/papers/mid          # absolute, or relative to the review folder
+      path: /data/papers/mid          # absolute path, or relative to the review folder
       pattern: "**/*.html"
       id_from: filename               # filename | parent_dir | regex | sidecar
       id_kind: pmid                   # pmid | doi | pmcid
       format: auto                    # auto | html | jats | elsevier | text
-    - type: pmc                       # PubMed Central open access; no key needed
+    - type: pmc                       # PubMed Central open access (no API key needed)
 ```
 
-**Order matters.** Sources are tried in the order listed, and the first complete article
-wins. If none is complete, the longest partial text is kept and marked incomplete. Publisher
-HTML often has better tables than PMC; if you have it, list it first.
+**List your best source first.** Synthesizer tries sources in order and stops at the first one that returns a complete article (if none is complete, it keeps the longest partial text and marks it `incomplete`). Pre-downloaded publisher HTML often has cleaner coordinate tables than PubMed Central, so put local folders ahead of `pmc` when you have them.
 
-**PMC alone often covers a minority of candidates.** In one pilot, PMC gave usable text for
-148 of 298 candidates, and 45 of the 64 studies the experts included had none. A study
-with no text is reported as not retrieved, never excluded. But it cannot be included
-either, so folders of papers you can download through your library are worth adding.
+**Expect gaps with PMC alone.** PubMed Central open access frequently covers less than half of a clinical or older literature—in one emotion regulation pilot, PMC yielded usable text for 148 of 298 candidates, leaving 45 of the 64 expert-included papers unavailable. Missing articles are reported separately in PRISMA as "not retrieved" rather than excluded, though they still can't contribute coordinates. Adding papers you have institutional access to makes a big difference in full-text modes.
 
 ## Local folders
 
-Local files only supply text for studies the search found. A file whose PMID is not among
-the search records is never added to the review.
+Local folders only supply text for studies already found by Stage 1 (Search); extra files whose PMIDs aren't in `search/records.jsonl` are ignored. Use `id_from` and `id_kind` to tell Synthesizer how your files map to study identifiers:
 
 | `id_from` | Where the identifier comes from | Example |
 |---|---|---|
-| `filename` | the file's stem | `12345678.html` |
-| `parent_dir` | the containing folder's name | `12345678/article.html` |
-| `regex` | the named group `id` in `regex`, matched against the path below `path` | `regex: "pmid_(?P<id>\\d+)"` |
-| `sidecar` | a key in a JSON file beside the article | `sidecar: identifiers.json`, `sidecar_key: pmid` |
+| `filename` | the filename without extension | `12345678.html` |
+| `parent_dir` | the parent folder's name | `12345678/article.html` |
+| `regex` | a named `(?P<id>...)` group matched against the path under `path` | `regex: "pmid_(?P<id>\\d+)"` |
+| `sidecar` | a key inside a JSON file sitting beside the article | `sidecar: identifiers.json`, `sidecar_key: pmid` |
 
-With `id_kind: doi` or `pmcid`, identifiers are matched to PMIDs through the search records.
+If your files are named by DOI or PMCID instead of PMID, set `id_kind: doi` or `id_kind: pmcid`; Synthesizer resolves them against your PubMed search records.
 
-**Check the mapping before a long run.** It downloads nothing:
+**Dry-run your mapping before gathering.** This checks local folders without downloading anything:
 
 ```bash
 .venv/bin/python synthesizer/skills/fulltext-sources/scripts/gather_fulltext.py REVIEW --index-only
 ```
 
-It reports, per folder, the files mapped, how many of their PMIDs are in the search, and
-examples of files it could not map.
+It prints how many files mapped per folder, how many match your search results, and sample unmapped filenames so you can tweak `pattern`, `id_from`, or `regex` before running retrieval.
 
-**Formats.**
-- **`auto`** recognizes PMC JATS XML, publisher HTML, Elsevier API XML and plain text.
-- **`elsevier`** is the ScienceDirect API's XML, as `elsevier_coordinate_extractor` saves
-  it (`<pmid>/article.xml`). The workspace environment includes its parser unless you
-  installed with `SYNTHESIZER_GROUPS="meta"`.
+**Supported formats:**
+- **`auto`** detects PMC JATS XML, publisher HTML, Elsevier API XML, and plain text automatically.
+- **`elsevier`** parses ScienceDirect API XML saved in `<pmid>/article.xml` format (from `elsevier_coordinate_extractor`). The `.venv` created by `install.sh` includes this parser by default unless you installed with `SYNTHESIZER_GROUPS="meta"`.
 
 ## What gathering does
 
-Every article is normalized into `docs/<pmid>/`:
-- `text.md`: the body as markdown, with the reference list dropped;
-- `tables/<id>.json`: one file per table, with its label, caption, footer and the cell
-  grid with spans expanded;
-- `meta.json`: the source, and the original file's path and checksum.
+Every retrieved article is normalized into a consistent folder layout under `docs/<pmid>/`:
 
-Duplicate tables are flagged. Each study's outcome is written to `fulltext/index.jsonl`:
+- `text.md` — clean Markdown body text with the reference list stripped out so citations don't confuse judges;
+- `tables/<id>.json` — each table's label, caption, footer, and a normalized cell grid with merged cells expanded;
+- `meta.json` — which source supplied the article, its original path, and checksums.
 
-| Outcome | Meaning |
+Duplicate tables are flagged automatically to prevent double-weighting studies. Retrieval outcomes are logged in `fulltext/index.jsonl`:
+
+| Outcome | What it means |
 |---|---|
-| `available` | a complete article from some source |
-| `incomplete` | only a short or partial text: an abstract page, a paywall notice, a PMC record without an open-access body. It is still screened, and the judge may answer `incomplete` |
-| `unavailable` | no source had anything; each source's reason is recorded. Reported in PRISMA as not retrieved |
+| `available` | A complete article was normalized from one of your sources. |
+| `incomplete` | Only partial text was found (e.g., an abstract landing page, a paywall stub, or a PMC record with no open-access body). Judges still screen it and can mark it `incomplete`. |
+| `unavailable` | No source had the paper. Each source's reason is saved, and PRISMA reports it under "not retrieved." |
 
-PMC downloads are cached in `fulltext/raw/pmc/`, so a re-run downloads nothing again.
+PMC downloads are cached under `fulltext/raw/pmc/`, so re-running retrieval won't re-download files you already fetched.
 
 ## What the judges read
 
-**At full-text screening,** judges read the whole normalized article
-(`screening.fulltext.text: full`, the default).
-- **The trimmed view** (`text: trimmed`) keeps the title, abstract, methods, the first
-  paragraph of each results section, and every table. About half the text survives. When
-  no methods heading is found, the judge reads the full text instead.
-- **Its effect on accuracy has not been measured.** Treat it as a way to stretch your
-  usage limits, not as the default.
-- **To preview it,** run `trim.py REVIEW`, which reports how much each source would be cut.
-  `trim.py REVIEW --pmid PMID` prints one document's trimmed view.
+**Full-text screening:** Judges read the entire normalized article by default (`screening.fulltext.text: full`). If you need to stretch your subscription quota, you can switch to `text: trimmed`, which keeps the title, abstract, full Methods sections, the first paragraph of every Results subsection, and all tables—cutting article length roughly in half (and falling back to full text whenever no Methods heading is detected). Because trimming's effect on screening accuracy hasn't been formally benchmarked yet, treat it as an opt-in cost saver rather than the default. Preview how much it trims before turning it on with `trim.py REVIEW`, or inspect one paper with `trim.py REVIEW --pmid PMID`.
 
-**At selection,** judges read a focused view by default (`selection.text: focused`): the
-title, abstract, the full methods and results, and each table's caption, header and footer,
-without the introduction and discussion. `text: full` gives them the whole article. In
-combined mode, selection is part of full-text screening and reads the same view.
+**Analysis selection:** Judges read a focused view by default (`selection.text: focused`), which includes the title, abstract, full Methods and Results, and table captions/headers/footers while omitting the Introduction and Discussion. Set `text: full` if you want them to see the whole article. (In combined mode, selection happens during full-text screening using the same view.)
 
-**At extraction,** judges read the study's tables, with what the text says about their
-coordinate space. Every x, y, z they report must appear in its table row, or the point is
-left out of the export (`extraction.drop_unverified: true`, the default).
+**Coordinate extraction:** Judges receive all candidate tables along with the Methods and coordinate-space paragraphs. Every `(x, y, z)` focus they extract is mechanically verified against its source table row; unverified points are dropped at export (`extraction.drop_unverified: true` by default).
 
 ## When a table is parsed wrongly
 
-Publisher HTML varies. If a coordinate table's grid is clearly broken (columns shifted,
-cells merged), fix the source file or report it: extraction is checked against the grid,
-so a broken grid loses points. To normalize one file for a look:
+Publisher HTML varies widely. If a coordinate table's parsed grid is garbled—shifted columns or collapsed cells—fix the source file or flag it, because coordinate verification checks extracted numbers directly against that grid. You can inspect how a single file normalizes with:
 
 ```bash
 .venv/bin/python synthesizer/skills/fulltext-sources/scripts/docnorm.py FILE --pmid 12345678 --out /tmp/docs
 ```
 
-The full detail is in the [fulltext-sources skill](../../skills/fulltext-sources/SKILL.md).
+See the [fulltext-sources skill](../../skills/fulltext-sources/SKILL.md) for the full technical spec.

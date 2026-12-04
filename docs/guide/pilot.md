@@ -2,117 +2,81 @@
 
 ## Why pilot
 
-Criteria rarely survive first contact with real papers. A pilot runs every stage on a
-small random sample, and you read the judgments before the full run. An amendment after a
-pilot re-opens only the pilot's decisions, so this is where editing criteria is cheap.
-The agent recommends one, and runs it unless you decline.
+Eligibility criteria almost always have edge cases you won't notice until real papers hit them. A pilot runs the whole pipeline on a small random sample first so you can inspect the judges' reasoning before screening hundreds or thousands of records. Amending a criterion after a pilot only re-opens those piloted items, which makes early fixes fast and cheap. The agent recommends running a pilot by default unless you tell it to skip straight to the full run.
 
 ## What it runs
 
-- **About 40 abstracts:** a seeded random sample (`run_stage.py --limit 40 --random`), not
-  the lowest PMIDs, which are the oldest papers. Studies you named as known are judged
-  first, up to half the sample.
-- **Retrieval for those that pass:** NeuroStore's records, or the articles.
-- **About 8 studies at full text:** the agent shows you one record, if the judges read
-  records, so you see what they see.
-- **Coordinates and selection** for the included studies.
+- **About 40 abstracts:** selected with a seeded random sample (`run_stage.py --limit 40 --random`), rather than taking the lowest PMIDs (which are simply the oldest papers). Any known studies you named during planning are placed first, taking up to half the sample.
+- **Retrieval for passing abstracts:** either NeuroStore records or full-text articles.
+- **About 8 studies at full text:** if judges are reading NeuroStore records, the agent prints one example record so you can see exactly what they're working from.
+- **Coordinates and selection** for the studies that pass full-text screening.
 
-The same seed gives the same sample, so after an amendment the pilot re-judges the same
-studies.
+Because the sample uses a fixed seed, re-running a pilot after an amendment re-judges the exact same set of studies so you can see whether your edit fixed the problem.
 
 ## The review page
 
-The agent starts `review_page.py`, which serves one page on your machine and opens it in
-your browser. If no browser can be opened from where the agent runs, it gives you the
-link. The page is the same for a pilot and for a complete run.
+Once the pilot finishes, the agent runs `review_page.py`, which launches a local web server on your machine and opens the review page in your browser (if no local browser is available, it prints the link so you can open it yourself). The same page serves as a unified hub for both pilots and completed runs: before maps are fitted it focuses on the PRISMA funnel and audit queues, and after meta-analysis it puts **Convergence maps** right at the top with an **Export HTML** button in the header to download a standalone shareable report.
 
-| Tab | What it shows | What you check |
+| Tab | What it shows | What to look for |
 |---|---|---|
-| Overview | each stage's kept and dropped counts; your known studies and where each ended up; which criterion excluded how many | that the losses are the ones you intended |
-| Abstracts | known studies, uncertain, borderline, excludes, then includes | studies dropped wrongly: an abstract exclude is final |
-| Full texts (*Full records* in a records review, or *Records & texts* when some studies were read from their articles) | known studies, decisions whose quote was not found, borderline, excludes, includes, incomplete texts | exclusions, with the quote each rests on shown in its paragraph |
-| Analyses | known studies, borderline, included studies from which nothing was selected, the rest; each analysis × target | studies that silently contribute to no map |
-| Targets | one target at a time: the analyses it selected, why others were left out, its clusters and the studies behind them | that each map is built from the contrasts you meant |
-| Findings | agreement per group, and your disagreements and notes by criterion | what to change |
+| Report | **Convergence maps** (once fitted), the interactive **Study selection** PRISMA funnel with per-stage exclusion breakdowns, your known studies, automated checks, and the **Method & protocol** accordion | Whether study losses match your expectations; click any stage or exclusion criterion to drill straight into those studies |
+| Abstracts | Known studies, uncertain calls, borderline decisions, excludes, then includes | False exclusions (an abstract exclusion is final, whereas an include still gets reviewed at full text) |
+| Full texts (*Full records* in records mode, or *Records & texts* in hybrid mode) | Known studies, decisions with ungrounded quotes, borderline calls, excludes, includes, then incomplete texts | Exclusions and whether the highlighted quote actually supports the judge's reasoning |
+| Analyses | Known studies, borderline calls, included studies with zero selected analyses, then the rest (analysis × target table) | Eligible studies that silently ended up contributing to no map |
+| Targets | One map at a time: selected analyses, reasons others were left out, clusters, and the studies behind each cluster | Whether each map pools the contrasts you actually intended |
+| Feedback | Agreement rates per group, plus all disagreements and notes grouped by criterion | Concrete criteria edits to make before the full run |
 
-The **?** button on each view starts a short tour of it. It also opens by itself the first time you visit a view; abstracts and full texts share one tour.
+Click **Help** in the top bar on any tab for a quick walkthrough of that view (a short guided tour also opens automatically the first time you visit a view; Abstracts and Full texts share one tour). The top bar also includes **Dark mode**, **Reload**, and—once maps are fitted—**Export HTML**.
 
-**Borderline** decisions are the ones a single reading could turn:
-- a study included with a criterion left unclear;
-- a study excluded on one criterion with another left unclear;
-- an analysis selected on an unclear criterion;
-- an analysis left out although no criterion failed.
+**What counts as "Borderline"?** The review page surfaces decisions that a single different reading could flip:
+
+- a study included even though one criterion remained `unclear`;
+- a study excluded on a single criterion while another was `unclear`;
+- an analysis selected for a target despite an `unclear` criterion;
+- an analysis left out of a target even though no criterion actually failed.
 
 ### Verdicts
 
-On each decision, choose **Agree** (key A) or **Disagree** (key D). A disagreement names
-the criterion the judge got wrong, or carries a note on what the criterion should say.
-- **Each button names the decision you stand for.** On an exclude, "Disagree — Include"
-  means you think the study should have been included.
-- **On the analyses × targets table,** a disagreement needs no reason: in or out says it.
-  "Agree with all" accepts every cell of a study at once.
-- **A verdict never changes a decision.** Only judges decide, under the registered
-  criteria. A disagreement becomes a criteria edit, which you make (below).
+For each decision you inspect, press **A** (**Agree**) or **D** (**Disagree**). When you disagree, select which criterion the judge misapplied and optionally jot down how the criterion should be worded.
+
+- **Buttons state the outcome you want.** On an excluded study, clicking **Disagree: include** means you think that study should have been included (and on an included study, **Disagree: exclude** means it should be excluded).
+- **Analysis × target cells are faster.** You don't have to pick a criterion for every cell—marking it in or out is enough, and **Agree with all** accepts every cell for a study in one click.
+- **Verdicts don't overwrite judge decisions directly.** To keep the review reproducible, only judges make decisions under registered criteria. Your disagreements feed into a protocol amendment instead (see below).
 
 ### Parse flags
 
-"Was this study parsed wrongly?" is a different question from a verdict:
-- a verdict says a judge decided wrongly from what it read;
-- a flag says what it read was wrong.
+Clicking **"Was this study parsed wrongly?"** logs something distinct from a verdict: a verdict says the judge misapplied your criteria to the text it saw, while a parse flag says the input itself was wrong.
 
-Flag a study whose analyses were merged or split, whose contrast or direction is wrong,
-or which lost an analysis or has wrong coordinates. For a NeuroStore study, its extracted
-features can also be wrong. No criteria edit fixes a parse. The agent offers to reparse a
-NeuroStore study from its article ([Reparsing](neurostore.md#reparsing-a-study-from-its-article)),
-and to write a report for NeuroStore.
+Use parse flags when analyses were merged or split incorrectly, a contrast direction is backwards, a table or analysis is missing, coordinates look wrong, or NeuroStore's extracted features don't match the paper. Changing your criteria won't fix a bad parse. For NeuroStore studies, the agent can help you reparse that single paper from its full article ([Reparsing](neurostore.md#reparsing-a-study-from-its-article)) and export a report to share with NeuroStore.
 
 ### Finishing
 
-**Finish review** stops the page and hands the agent your findings:
-- agreement per stage and group;
-- the disagreements and notes, by criterion;
-- any parse flags.
+Click **Finish review** when you're done. That stops the local server and sends your structured findings back to the agent (agreement rates per group, disagreements and notes grouped by criterion, and any parse flags), while also saving a readable copy to `REVIEW/pilot/findings.md`. If you leave the tab open, the server shuts down automatically after three hours of inactivity. If the agent runs another stage while the page is open, click **Reload**.
 
-They are also in `REVIEW/pilot/findings.md`. The page stops on its own after three hours
-without a request. If a stage runs while it is open, select **Reload**.
+The review page only writes inside `REVIEW/pilot/` and leaves every other file in your review untouched.
 
-The page writes only `REVIEW/pilot/`, and nothing else in the review changes.
-
-**No browser at all**, as on a remote shell: the agent uses `pilot.py sheet`, `record` and
-`summary` instead, which do the same in files and chat.
+**No browser available?** If you're working over SSH on a remote server, you can either forward the local port using `review_page.py --no-open` or let the agent fall back to `pilot.py sheet`, `record`, and `summary` right in your terminal and chat.
 
 ## Amending
 
-The agent proposes one edit per criterion you disagreed on or noted, starting from your
-note, and shows which pilot decisions each edit would change. It reads a paper itself
-only to draft an edit, never to overrule a judge.
+Based on your review page findings, the agent proposes one edit per criterion you disagreed on or commented on, starting from your notes and showing which piloted studies each edit would affect. The agent may read a paper itself to help draft clearer wording, though it won't manually override a judge's decision.
 
-Because the pilot has judged items, an edit is an amendment. The agent puts the edits in
-`review.yaml` and gives you the command, which you run in your own terminal:
+Because the pilot has already recorded judgments, changing `review.yaml` is a formal protocol amendment. The agent updates `review.yaml` and gives you a command to run in your own terminal:
 
 ```bash
 .venv/bin/python synthesizer/skills/cbma-review/scripts/ledger.py amend REVIEW --reason "Accept distancing as a reappraisal strategy"
 ```
 
-It shows the difference and how many decisions it re-opens, and asks you to type to
-confirm. It refuses to run without a terminal, so the agent cannot run it for you. The
-agent then re-runs the re-opened decisions, and you review those again.
+The command shows a diff of your changes, lists exactly how many decisions will re-open, and asks you to type a confirmation. It requires an interactive terminal so the agent can't amend the protocol on its own. After you confirm, the agent re-runs the re-opened pilot items so you can check the updated decisions.
 
-**No edits:** the full run continues under the same protocol version, and the pilot's
-decisions stand.
+If you didn't need any edits, the full run simply continues under protocol v1 and keeps all of your pilot decisions.
 
 ## Auditing a complete run
 
-After the full run, the agent offers the page again. With hundreds of decisions, read
-where it points:
-- **The Overview's "Worth a look" list** shows only the checks that fire. Examples:
-  - studies probably lost for want of a full text;
-  - one study supplying a large share of a target's analyses;
-  - clusters supported by three or fewer studies.
-- **The "What decided" blocks:** which criterion removed how many.
-- **Targets:** what each map is made of.
+When the entire review finishes, the agent offers to open the review page again. You don't have to read hundreds of papers one by one—focus on the high-signal views first:
 
-Each group lists a random sample first, so the share you agree with estimates the group's.
-Report the audit with its denominators: 10 agreed excludes out of 400 says little about the
-other 390. A criterion that excluded far more than you expected matters more than any one
-decision.
+- **Report → Convergence maps & Study selection:** check the maps right at the top (overlay multiple targets if helpful), then scan the PRISMA-style **Study selection** funnel. Every exclusion criterion shows how many papers it removed, and clicking any criterion drills straight into those studies.
+- **Report → "Worth a look":** surfaces only the automated checks that actually triggered, such as studies likely lost because full text or records were missing, one paper contributing an outsized share of a target's analyses, or brain clusters driven by three or fewer studies.
+- **Targets:** lets you scan the exact contrast names pooled into each map.
+
+Within each group, decisions are shuffled with a fixed seed so reading the first batch gives you an unbiased random sample. When reporting your audit, include the denominators—agreeing with 10 of 10 sampled excludes tells you much less about a pool of 400 than reading 50 does.

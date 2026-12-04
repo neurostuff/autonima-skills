@@ -1,110 +1,73 @@
 # Troubleshooting
 
-Most problems surface as a stage runner's report, an exit code, or a check that fails in
-`ledger.py check`. The agent is told to stop and quote the error rather than work around
-it. So when it says something "needs a fix in the package", it means that: please
-[open an issue](https://github.com/neurostuff/synthesizer/issues).
+Most issues show up clearly in a stage runner's report, a `run_stage.py` exit code, or the upfront `ledger.py check`. The agent is instructed to stop and quote script errors instead of improvising workarounds—if it tells you something needs a fix in the package itself, please [open an issue](https://github.com/neurostuff/synthesizer/issues).
 
 ## Exit codes
 
-`run_stage.py`'s exit codes:
+Return codes from `run_stage.py`:
 
 | Code | Meaning | What to do |
 |---|---|---|
-| 0 | nothing the stage can batch is pending | go on to the next stage |
-| 3 | work remains; the call stopped at its time budget | run the same command again (the agent does) |
-| 4 | another live process holds the stage (`stage_busy`) | wait for it. Usually an earlier runner's script, still finishing its time budget. Don't start a second one |
-| 5 | the provider refused a call (`usage_limited`): a usage, session or rate limit | wait for the limit to reset, then continue. Refused items keep their attempts |
-| 6 | every remaining pending item failed `--max-attempts` times (`retry_exhausted`) | an execution problem, not an exclusion. Read the items' last responses in `work/<stage>/judge_responses/`; `--max-attempts` higher allows more |
-| 1 | a ledger error, for example the protocol | read the `ledger_error`; see below |
+| `0` | Stage complete (nothing batchable remains pending) | Move on to the next stage. |
+| `3` | Work remains; the script hit its 9-minute time budget | Run the exact same command again (your agent handles this automatically). |
+| `4` | Another process holds the stage lock (`stage_busy`) | Wait for the active script (often from an earlier agent turn) to finish its time budget rather than starting a second loop. |
+| `5` | Subscription usage, session, or rate limit hit (`usage_limited`) | Wait for your plan's limit to reset, then resume. Refused items keep all of their retry attempts. |
+| `6` | Remaining pending items failed `--max-attempts` times (`retry_exhausted`) | Inspect their last raw responses under `work/<stage>/judge_responses/`; these items stay pending (they aren't excluded), and raising `--max-attempts` permits more retries. |
+| `1` | Ledger or protocol error | Read the printed `ledger_error` message and check the protocol section below. |
 
 ## Judges and logins
 
-**"the claude CLI is not logged in"** (or codex, or gemini) in `ledger.py check`. The judges
-use the CLI's own login. In a terminal, run one of:
-- `claude auth login`;
-- `codex login`;
-- `gemini`, to sign in.
+**Using a desktop app (Claude Desktop, Codex App, Antigravity):** Make sure you're in the coding agent mode (for Claude Desktop, switch to the **Code** tab rather than the plain Chat tab) and have opened your reviews folder as a workspace. Synthesizer needs an agent that can spawn isolated subagents or headless CLI sessions.
 
-The agent cannot log in for you.
+**"the claude CLI is not logged in"** (or Codex / Gemini CLI) during `ledger.py check`: Headless judges rely on the CLI's own authentication. Sign in from a terminal (`claude auth login`, `codex login`, or run `gemini` to sign in)—the agent can't complete interactive logins for you.
 
-**"is not on PATH".** The judge CLI must be callable by name from the shell the agent runs
-in. `--cli` points `run_stage.py` at another command, including a wrapper script.
+**"is not on PATH":** `ledger.py check` and `run_stage.py` automatically search common macOS/Linux user install folders (`~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `~/.claude/local`, and npm/nvm/volta/bun bins) when desktop apps strip `PATH`. If the CLI still isn't found, either pass `--cli` to `run_stage.py` with the full binary path, install the CLI, or let your desktop coding agent use its built-in subagent fallback.
 
-**Usage limits come sooner than expected.** Judges and your conversation draw on the same
-plan. To use less:
-- keep Sonnet (or your harness's mid-sized model) as the judges' model;
-- keep the records mode;
-- pilot before the full run;
-- leave full-text search off.
+**Windows users:** `install.sh` requires a POSIX shell, so run it inside WSL—or install Synthesizer as a native plugin with `uv` / Python 3.10+ and let `bootstrap.py` create the workspace `.venv`.
+
+**Hitting usage limits faster than expected:** Judges share your subscription quota with your chat session. To stretch your plan further, use a mid-sized judge model (like Sonnet), stay on the default NeuroStore records mode, pilot before launching the full run, and keep NeuroStore full-text search turned off.
 
 ## The protocol
 
-**"the protocol is not registered" or "the live protocol differs from the latest version".**
-Something registered changed: `review.yaml`, a stage skill, a judge's effort, or a judge
-setting. The refusal names it.
-- **Nothing judged yet:** the agent registers the change once you confirm it.
-- **Anything judged:** it is an amendment. Run `ledger.py amend REVIEW --reason "..."`
-  yourself, or revert the change.
+**"the protocol is not registered" or "the live protocol differs from the latest version":** Something tracked by the protocol (`review.yaml`, a stage skill, a judge effort, or a judge setting) changed since the last registration. The error names the exact mismatch.
 
-**`amend` refuses to run.** It needs a terminal: it asks you to type a confirmation. Run it
-in your own terminal, not through the agent.
+- If nothing has been judged yet, confirm the change with your agent and let it run `ledger.py register`.
+- If any judgment already exists (including a pilot), run `ledger.py amend REVIEW --reason "..."` in your own terminal—or revert the edit if it was accidental.
 
-**`status` reports drift from the lock.** An installed skill, script or judge setting
-changed since `install.sh`. This is usually a `git pull` in the package. A changed stage
-skill re-opens its stage's decisions. If the change was intended, run
-`ledger.py lock WORKSPACE`; see [Updating the package](harnesses.md#installing).
+**`amend` refuses to run:** `ledger.py amend` checks for an interactive terminal (TTY) because it requires typed human confirmation. Run it directly in your terminal instead of asking the agent to execute it.
 
-**"unknown key" from `ledger.py init`.** A typo, or a key in the wrong place. Unknown keys
-are errors so that nothing is silently ignored. The keys are in
-[review.yaml](review-yaml.md).
+**`status` reports drift from `.synthesizer.lock`:** An installed skill, script, or judge setting changed since `install.sh` ran (most commonly after a `git pull`). Note that editing a stage skill re-opens decisions for that stage. If the update was intentional, run `ledger.py lock WORKSPACE` (see [Installing](harnesses.md#installing)).
+
+**"unknown key" from `ledger.py init`:** You have a typo or a misplaced field in `review.yaml`. Unknown keys fail loudly so settings aren't quietly ignored—check the valid keys in [`review.yaml`](review-yaml.md).
 
 ## Search
 
-**The NeuroStore search finds fewer studies than expected.**
-- **Imaging terms:** drop fMRI, PET and MRI terms from the query. `ledger.py check` warns
-  about them.
-- **Known studies:** give five to ten of them and let `check_known.py` say why each missed
-  study was missed, for example `not_in_neurostore` or `neurostore_no_coordinates`.
-- **A study NeuroStore does not index** can only be found by a PubMed search.
+**NeuroStore returned fewer studies than expected:**
 
-**`pubmed_search.py` fails because the retrieved count differs from the reported one.** PubMed's count changed
-during the search, or a fetch failed after its retries. Run it again. The script refuses
-to continue with a partial result set.
+- Check that you didn't include imaging-method terms (`fMRI`, `PET`, `MRI`) in the query—`ledger.py check` flags these because they often drop valid papers.
+- Pass 5–10 known PMIDs to `check_known.py` to see whether missed studies failed the query (`neurostore_query_does_not_match`) or simply aren't in NeuroStore (`not_in_neurostore`, `neurostore_no_coordinates`).
+- If key papers aren't indexed in NeuroStore at all, switch to a PubMed search mode.
+
+**`pubmed_search.py` fails because retrieved count differs from reported count:** Either PubMed's live index shifted mid-search or a batch failed after retries. Re-run the search—the script refuses to proceed with a partial result set.
 
 ## Records and full text
 
-**Many studies are "without a NeuroStore record".** `ledger.py status` counts them by
-reason. `no_features` means NeuroStore has their coordinates but has not extracted
-features. To read those studies' articles instead, list `pmc` (and any local folders)
-after the `neurostore` source. That is an amendment once anything is judged.
+**Many studies show up as "without a NeuroStore record":** `ledger.py status` groups them by reason (`no_features` means NeuroStore has coordinates but hasn't extracted structured features yet). To let judges read full articles for those remaining studies, add `- type: pmc` (and any local folders) after `type: neurostore` in `fulltext.sources`. Note that changing sources after judging has started requires an amendment.
 
-**PMC covers few candidates.** It often does. Add folders of papers you can get through
-your library ([Full text](../guide/full-text.md#local-folders)). A study without text is
-reported as not retrieved, never excluded.
+**PMC open access covers only a small fraction of candidates:** That's typical in many neuroimaging subfields. Add any papers you can download through your institutional library as `local` folders ([Local folders](../guide/full-text.md#local-folders)). Papers without text are tracked as not retrieved rather than excluded.
 
-**A local folder maps no files.** Run `gather_fulltext.py REVIEW --index-only` and adjust
-`id_from`, `regex` or `id_kind` until the counts look right.
+**A local folder mapped zero files:** Run `gather_fulltext.py REVIEW --index-only` to inspect sample unmapped paths and adjust `pattern`, `id_from`, `regex`, or `id_kind` until the counts match.
 
 ## Pages
 
-**The review page did not open.** If the agent runs where no browser can be opened, it gives
-you the link (`open_this`). With `--no-open`, the full link, token included, is printed.
+**The review page didn't open in a browser:** When running over SSH or in a headless container, `review_page.py` prints an `open_this` URL. Run `review_page.py REVIEW --no-open --port 8765`, forward port `8765` over SSH (`ssh -L 8765:127.0.0.1:8765 user@host`), and open the printed URL (including the `#token=...` fragment) locally.
 
-**The review page says it has stopped.** It stops when you finish, or after three hours
-without a request. Ask the agent to open it again; your verdicts are kept in
-`REVIEW/pilot/`.
+**The review page says it stopped:** The local server exits when you click **Finish review** or after three hours without activity. Just ask your agent to launch it again—all of your saved verdicts stay intact in `REVIEW/pilot/`.
 
-**The results page shows no map.**
-- **The viewer:** it needs WebGL 2, and a connection the first time it opens, to load
-  NiiVue from cdn.jsdelivr.net.
-- **The target:** a target with fewer than 10 studies is skipped by `run_meta.py`, and its
-  `summary.json` says so.
+**The results page shows no brain map:** Make sure your browser supports WebGL 2 and has an internet connection on first open (to load NiiVue from `cdn.jsdelivr.net`). Also check `results/meta/<target>/summary.json`—`run_meta.py` skips targets with fewer than 10 included studies by default.
 
 ## Long runs
 
-**A run stops when the terminal closes or the machine sleeps.** All state is on disk.
-Re-open the agent in the workspace and say "continue the review in ./REVIEW".
+**My terminal closed or my laptop went to sleep mid-run:** Nothing is lost because every decision is written to disk. Re-open your coding agent inside the workspace and tell it *"continue the review in ./REVIEW"*.
 
-**Something keeps killing long runs** (an out-of-memory manager, a session timeout). Run
-the agent in a terminal of its own, outside an IDE or desktop app's process tree.
+**Long runs keep getting terminated unexpectedly:** Some desktop IDEs or memory managers kill long-lived child process trees. Run your coding agent directly inside a standalone terminal window instead.

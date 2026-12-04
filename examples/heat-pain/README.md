@@ -1,17 +1,14 @@
 # Experimental heat pain (PubMed with NeuroStore's coordinates)
 
-One map: the response to painful heat in healthy adults, against rest or non-painful warmth.
+This example produces a single map of brain activation to painful heat stimuli in healthy adults compared against rest or non-painful warmth.
 
-**Mode:** PubMed, with NeuroStore's coordinates where it has the study.
-- **Search:** PubMed, the whole literature. The query keeps its imaging clause and can use
-  MeSH (`humans[mh]`).
-- **Full text:** judges read each candidate's article, from PubMed Central.
-- **Coordinates:** NeuroStore's, for the studies it holds.
-  `extraction.neurostore.fallback: judged` has judges extract the others' coordinates from
-  their tables. Every point they report must appear in its table row, or it is dropped.
+**Mode:** Full PubMed search with full-text screening and hybrid coordinates.
 
-Choose this mode when NeuroStore may not index the studies you need, such as recent
-papers, or when you want the search to be PubMed's.
+- **Search:** Queries all of PubMed, keeping an explicit imaging clause and standard PubMed syntax including MeSH (`humans[mh]`).
+- **Full text:** Judges read each candidate's full article from PubMed Central (plus any local folders you add).
+- **Coordinates:** Imports NeuroStore's coordinates for every study NeuroStore holds, while `extraction.neurostore.fallback: judged` dispatches extraction judges only for the remaining papers. Every judge-extracted coordinate is checked against its source table row and dropped if it doesn't match.
+
+This mode works well when you need PubMed's broader coverage—for instance, to include recent studies NeuroStore hasn't indexed yet—without paying extraction tokens on papers NeuroStore already parsed.
 
 ## Start it
 
@@ -19,24 +16,18 @@ papers, or when you want the search to be PubMed's.
 mkdir heat_pain && cp synthesizer/examples/heat-pain/review.yaml heat_pain/
 ```
 
+Then ask your agent:
+
 > Use the cbma-review skill on ./heat_pain. Go through the review.yaml with me, then pilot.
 
 ## What to expect
 
-- **More records to screen** than a NeuroStore search: PubMed returns studies NeuroStore
-  does not index, and studies without coordinates.
-- **Retrieval depends on PMC.** Folders of papers you have can be added as `local` sources
-  ([Full text](../../docs/guide/full-text.md#local-folders)).
-- **Extraction runs only for studies NeuroStore has nothing for.**
-  `neurostore/unavailable.csv` lists them, with the reason NeuroStore had nothing usable.
-  A parse you flag on the review page records who parsed the study: NeuroStore, or the
-  review's judges.
+- **Larger screening volume:** PubMed returns papers NeuroStore doesn't index along with studies that don't report activation coordinates.
+- **Full-text coverage depends on PMC** unless you add institutional downloads as `local` sources ([Local folders](../../docs/guide/full-text.md#local-folders)).
+- **Targeted extraction:** Only studies listed in `neurostore/unavailable.csv` go to extraction judges. If you later flag a bad parse on the review page, Synthesizer tracks whether NeuroStore or your own judges parsed that paper.
 
-## Change it for your question
+## Adapting it for your question
 
-- **Judges extract every study:** remove `extraction.neurostore`.
-- **A date range:** add `search.date_from` and `date_to` (`YYYY/MM/DD`). Do so only when
-  reproducing or updating a published review.
-- **Modulations of pain as their own targets** (placebo, expectation): add a target per
-  modulation, with its direction. The `instructions` line then needs to change, since it
-  currently puts them out of scope.
+- **Extract every paper with judges:** Remove `extraction.neurostore` altogether so judges parse every included study's tables directly.
+- **Restrict publication dates:** Add `search.date_from` and `search.date_to` (`YYYY/MM/DD`) if you're replicating or updating a dated meta-analysis.
+- **Add pain-modulation targets (placebo, expectation):** Add one directional target per modulation contrast and update `selection.instructions`, which currently keeps modulation contrasts out of scope.

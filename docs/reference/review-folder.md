@@ -1,68 +1,60 @@
 # The review folder
 
-Everything a review knows is in its folder. The scripts create it; the agent keeps no state
-of its own. That is why a review can resume after any interruption.
+Everything a review produces lives on disk inside its own folder—nothing critical stays trapped in your chat history, which is why you can close a session and pick up cleanly later.
 
-```
+```text
 REVIEW/
-  review.yaml                 the protocol you edit: question, search, criteria, sources, targets
-  protocol/v001.json ...      registered versions, chained by hash (append-only)
+  review.yaml                 your protocol: question, search, criteria, sources, targets
+  protocol/v001.json ...      registered protocol versions, hash-chained (append-only)
   search/
-    records.jsonl             one PubMed record per candidate
-    search_log.json           what was asked, what was reported, what came back
-    neurostore_pmids.txt      NeuroStore's candidates (NeuroStore modes)
+    records.jsonl             one PubMed metadata record per candidate PMID
+    search_log.json           query, date windows, reported vs. retrieved counts
+    neurostore_pmids.txt      NeuroStore candidate PMIDs (NeuroStore modes)
     neurostore_search_log.json
-    known_check.json          where your known studies are (check_known.py)
+    known_check.json          known-study recall results (check_known.py)
   neurostore/
-    analyses.json             NeuroStore's analyses, frozen when first fetched
-    features.json             NeuroStore's extracted features, frozen (records mode)
-    records/<pmid>.md         each study's record, as the judges read it
+    analyses.json             NeuroStore analyses, frozen when first fetched
+    features.json             NeuroStore extracted features, frozen (records mode)
+    records/<pmid>.md         each study's formatted NeuroStore record
     records/<pmid>.analyses.json
-    text_records.json         which studies have a record, and why the others have none
-    unavailable.csv           studies without usable analyses, with the reason
+    text_records.json         which studies got a record and why others didn't
+    unavailable.csv           studies without usable analyses and the reason
   fulltext/
     needed.txt                studies that passed abstract screening
-    index.jsonl               retrieval outcome per study, with each source's attempt
-    raw/                      cached downloads
-  docs/<pmid>/                text.md, tables/<id>.json, meta.json: what the judges read
+    index.jsonl               per-study retrieval outcome across each source
+    raw/                      cached PMC downloads
+  docs/<pmid>/                normalized text.md, tables/<id>.json, and meta.json
   work/<stage>/
-    batch_*.json              batches waiting for judges
-    judge_responses/          every attempt: input hashes, raw CLI output, parsed response
-  decisions/<stage>.jsonl     accepted decisions (append-only)
-  analyses/<pmid>.json        accepted analyses and their verified points
+    batch_*.json              pending batches queued for judges
+    judge_responses/          raw CLI outputs, input hashes, and parsed responses per attempt
+  decisions/<stage>.jsonl     accepted decisions (append-only, written by ledger.py)
+  analyses/<pmid>.json        accepted analyses and verified coordinates
   pilot/
-    feedback.jsonl            your verdicts
-    criterion_notes.jsonl     your notes on criteria
-    parse_flags.jsonl         studies you flagged as parsed wrongly
-    findings.md               the review page's summary
+    feedback.jsonl            your agree/disagree verdicts from the review page or pilot.py
+    criterion_notes.jsonl     notes you left on individual criteria
+    parse_flags.jsonl         studies you flagged as misparsed
+    findings.md               readable summary generated when clicking Finish review
   results/
-    criteria.json             every numbered criterion
-    prisma.json               the counts, and every protocol version
+    criteria.json             all numbered criteria
+    prisma.json               PRISMA counts and full protocol history
     nimads/                   studyset.json and annotation.json
-    meta/<target>/            NiMARE's maps and summary.json
-    report.html               the results page
-    parse_report.{json,md}    flagged parses, for NeuroStore
+    meta/<target>/            NiMARE NIfTI maps and summary.json
+    report.html               self-contained interactive NiiVue results page
+    parse_report.{json,md}    side-by-side NeuroStore parse report (optional)
 ```
 
 ## What you may touch
 
-| | |
+| Path | Safe to edit? |
 |---|---|
-| `review.yaml` | yes: before registration freely, after it as an amendment (`ledger.py amend`) |
-| `pilot/` | through the review page or `pilot.py`, not by hand |
-| `results/` | regenerate rather than edit; every file is rewritten by its script |
-| `decisions/`, `analyses/`, `protocol/` | **never**. The ledger is the only writer, and a hand edit breaks the record a review is for |
-| `work/` | leave it: it is the audit trail of every judge call |
-| `neurostore/features.json` | deleting it re-fetches NeuroStore's features; each changed record re-opens that study's decisions |
-| `fulltext/raw/` | a cache; deleting it only means downloading again |
+| `review.yaml` | Yes—freely before registration, and via `ledger.py amend` after judging begins. |
+| `pilot/` | Update through the review page or `pilot.py` rather than editing JSONL by hand. |
+| `results/` | Regenerate via `export`, `run_meta.py`, or `report.py`; hand edits get overwritten. |
+| `decisions/`, `analyses/`, `protocol/` | **Don't edit.** `ledger.py` is the only valid writer, and manual edits break the audit trail. |
+| `work/` | Leave intact—it holds the complete raw record of every judge call. |
+| `neurostore/features.json` | Deleting this file forces a fresh fetch of NeuroStore features; any changed study record will re-open only that study's decisions. |
+| `fulltext/raw/` | Safe to delete to free disk space, though re-running retrieval will download PMC files again. |
 
 ## Copying and sharing
 
-The folder is self-contained, apart from local full-text sources outside it. To archive a
-review, keep:
-- the whole folder;
-- the workspace's `.synthesizer.lock`, which names the package version the review ran
-  on.
-
-`work/` can be large. Compress it rather than delete it: it holds every judge's raw
-response.
+Aside from any local full-text folders stored outside it, a review folder is completely self-contained. When archiving a finished project for a paper or repository, keep both the full `REVIEW/` directory and your workspace's `.synthesizer.lock` file (so anyone can see the exact package commit and environment used). If `work/` grows large, compress it into a tarball rather than deleting it so you keep the raw judge responses for auditing.

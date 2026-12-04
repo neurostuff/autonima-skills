@@ -96,3 +96,57 @@ def test_the_ledger_reads_a_lock_written_before_the_rename(tmp_path):
     assert ledger.lock_file(ws) == ws / ".autonima-skills.lock"
     assert ledger.package_drift(ws)["lock"] in ("ok", "drift")
     assert json.loads((ws / ".autonima-skills.lock").read_text())["files"]
+
+
+def test_native_plugin_manifests_are_valid_and_consistent():
+    import json
+    manifests = [
+        "plugin.json",
+        ".claude-plugin/plugin.json",
+        ".claude-plugin/marketplace.json",
+        ".codex-plugin/plugin.json",
+        ".agents/plugins/marketplace.json",
+        ".cursor-plugin/plugin.json",
+    ]
+    for rel in manifests:
+        path = ROOT / rel
+        assert path.exists(), f"missing plugin manifest: {rel}"
+        data = json.loads(path.read_text())
+        assert data["name"] == "synthesizer", f"{rel} has unexpected name {data.get('name')!r}"
+        if "skills" in data:
+            assert (ROOT / data["skills"]).resolve() == (ROOT / "skills").resolve()
+        if "plugins" in data:
+            assert any(p.get("name") == "synthesizer" for p in data["plugins"])
+
+
+def test_find_cli_falls_back_when_gui_path_is_stripped(tmp_path, monkeypatch):
+    import importlib.util, os, stat, sys
+    spec = importlib.util.spec_from_file_location("ledger_find_cli", ROOT / "skills/cbma-review/scripts/ledger.py")
+    ledger = importlib.util.module_from_spec(spec)
+    sys.modules["ledger_find_cli"] = ledger
+    spec.loader.exec_module(ledger)
+
+    fake_home = tmp_path / "home"
+    bin_dir = fake_home / ".local" / "bin"
+    bin_dir.mkdir(parents=True)
+    fake_cli = bin_dir / "fake-agent-cli"
+    fake_cli.write_text("#!/bin/sh\nexit 0\n")
+    fake_cli.chmod(fake_cli.stat().st_mode | stat.S_IXUSR)
+
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: fake_home))
+    assert ledger.find_cli("fake-agent-cli") == str(fake_cli)
+    assert ledger.find_cli("definitely-missing-cli") is None
+
+
+def test_bootstrap_creates_lock_without_install_sh(tmp_path):
+    import json, sys
+    ws = tmp_path / "desktop_reviews"
+    script = ROOT / "skills/cbma-review/scripts/bootstrap.py"
+    out = subprocess.run([sys.executable, str(script), str(ws), "--no-env"], capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+    payload = json.loads(out.stdout)
+    assert payload["ok"] is True
+    assert Path(payload["lock"]).exists()
+    assert Path(payload["python"]) == Path(sys.executable)
+    assert set(payload["detected_clis"]) == {"claude", "codex", "gemini"}
