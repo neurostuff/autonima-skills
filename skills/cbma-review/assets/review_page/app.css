@@ -281,6 +281,8 @@ nav .nav-count {
 .btn:hover, .util-btn:hover { border-color: var(--ink-3); background: var(--surface); }
 .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 .btn.primary:hover { background: var(--accent-dark); border-color: var(--accent-dark); }
+/* The one place to start on the Report tab: larger than other buttons, so it reads as the first step. */
+.btn.cta { font-size: var(--text-body); font-weight: 600; padding: 9px 18px; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15); }
 .btn.good { border-color: var(--good); color: var(--good); background: var(--bg); }
 .btn.good:hover { background: var(--good-soft); }
 .btn.bad { border-color: var(--bad); color: var(--bad); background: var(--bg); }

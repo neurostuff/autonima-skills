@@ -87,7 +87,7 @@ MAX_TABLE_ROWS = 80
 
 KNOWN_LANE = ("known", "Studies you named", "You said these belong in the review. Check what the judges did with them.")
 LANES = {
-    "abstract": [KNOWN_LANE, ("uncertain", "Uncertain", "The abstract did not settle a criterion. These show where a criterion is ambiguous."),
+    "abstract": [KNOWN_LANE, ("uncertain", "Uncertain (passes to the next stage)", "The abstract did not settle a criterion, so the study goes on to be judged on its full record or text. These show where a criterion is ambiguous."),
                  ("close", "Borderline", "Excluded on a single criterion, with another left unclear: "
                   "reading that one the other way could have kept the study."),
                  ("excluded", "Excluded", "Final at this stage: check for studies that belong."),

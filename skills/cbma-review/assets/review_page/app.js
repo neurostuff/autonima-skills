@@ -90,7 +90,15 @@ function go(view) {
 // ------------------------------------------------------------------ shared pieces
 function chip(decision) {
   const cls = { include: 'include', exclude: 'exclude', uncertain: 'uncertain', incomplete: 'incomplete' }[decision] || '';
-  return h('span', { class: 'chip ' + cls }, decision);
+  return h('span', { class: 'chip ' + cls }, decision === 'uncertain' ? uncertainLabel().toLowerCase() : decision);
+}
+// An uncertain abstract is not a verdict against the study: it goes on to the next stage, which a
+// new user cannot guess from the word alone. Say where it goes, in the stage's own name.
+function nextStageName() {
+  return viewLabel('fulltext', 'Full text').toLowerCase();
+}
+function uncertainLabel() {
+  return `Uncertain (passes to ${nextStageName()})`;
 }
 // A criterion's state, coloured by what it does to the study: an exclusion criterion that is met
 // counts against it, like an inclusion criterion that is not.
@@ -131,7 +139,7 @@ function criteriaTable(criteria, texts) {
 function outcomes(stage, decision) {
   if (stage === 'selection') return decision ? { agree: 'Include', disagree: 'Exclude' } : { agree: 'Exclude', disagree: 'Include' };
   return ({ include: { agree: 'Include', disagree: 'Exclude' }, exclude: { agree: 'Exclude', disagree: 'Include' },
-            uncertain: { agree: 'Uncertain', disagree: 'Exclude' },
+            uncertain: { agree: uncertainLabel(), disagree: 'Exclude' },
             incomplete: { agree: 'Incomplete', disagree: 'Text is complete' } })[decision] || null;
 }
 
@@ -341,12 +349,12 @@ function viewOverview(main) {
 
   const page = h('div', { class: 'page' });
 
-  // Protocol objective & pilot notice
-  if (ov.objective || ov.pilot) {
+  // Pilot notice. The objective is not repeated here: it is in the title's tooltip and the
+  // results page's method, and at the top it only added reading before the first action.
+  if (ov.pilot) {
     add(page, h('div', { class: 'objective-lead' },
-      ov.objective ? h('p', { class: 'prose muted' }, ov.objective) : null,
-      ov.pilot ? h('div', { class: 'pilot-callout' },
-        `Pilot run (${fmt(ov.judged.abstract)} of ${fmt(ov.records)} abstracts judged). Inspect individual decisions below to record study-level feedback and refine protocol criteria before running the full review.`) : null));
+      h('div', { class: 'pilot-callout' },
+        `Pilot run (${fmt(ov.judged.abstract)} of ${fmt(ov.records)} abstracts judged). Inspect individual decisions below to record study-level feedback and refine protocol criteria before running the full review.`)));
   }
 
   // 1. Interactive PRISMA study selection funnel
@@ -483,9 +491,11 @@ function viewOverview(main) {
   const flowSec = h('section', { class: 'report-section' },
     h('div', { class: 'section-head' },
       h('h2', {}, 'Study selection'),
-      h('button', { type: 'button', class: 'btn', onclick: () => go(nextStage) },
+      h('button', { type: 'button', class: 'btn primary cta', onclick: () => go(nextStage) },
         nextDone ? 'Continue auditing decisions ›' : 'Audit decisions & give feedback ›')),
-    h('p', { class: 'section-sub' }, 'Select any stage or exclusion criterion to inspect individual studies and record feedback for the next version of this review.'),
+    h('p', { class: 'section-sub' }, nextDone
+      ? 'Click Continue auditing decisions to pick up where you left off.'
+      : 'Click Audit decisions & give feedback to begin your review. You agree or disagree with the judges, one decision at a time; your notes shape the next version of the criteria.'),
     prisma,
     rec ? h('p', { class: 'prisma-note' },
       `${plural(rec.judged_from_record, 'study was', 'studies were')} judged from NeuroStore's study record rather than the full article` +
@@ -960,7 +970,7 @@ function buildMethodSection(ov, rep) {
         h('p', { class: 'subtle' }, 'Reported as unavailable, not excluded. Abstracts judged include come first. ' +
           (rec ? 'List PMC or a local folder after the neurostore source and re-run retrieval to read their articles.' : 'Add full texts to a local folder and re-run retrieval.')),
         h('ul', { class: 'clean small' }, ov.unavailable.map((it) => h('li', {}, it.title || '(no title)',
-          h('div', { class: 'tiny' }, it.abstract === 'uncertain' ? 'abstract uncertain · ' : '', it.no_record ? `${it.no_record} · ` : '', studyLinks(it))))))));
+          h('div', { class: 'tiny' }, it.abstract === 'uncertain' ? `abstract uncertain, passed to ${nextStageName()} · ` : '', it.no_record ? `${it.no_record} · ` : '', studyLinks(it))))))));
   }
 
   const methodMeta = [
@@ -1632,7 +1642,7 @@ const SCREENING_TOUR = [
 ];
 const TOURS = {
   overview: [
-    ['.prisma', 'Study selection & interactive audit', 'Each row tracks studies through the review alongside the reasons studies were excluded. Select any stage or exclusion criterion to inspect individual studies and record feedback for the next protocol version.'],
+    ['.prisma', 'Study selection & interactive audit', 'Each row tracks studies through the review, with the reasons they were excluded. To begin, click Audit decisions & give feedback. Later, a row or an exclusion criterion opens just its studies.'],
     ['#maps-section', 'Convergence maps', 'Use the checkboxes on the right to overlay multiple maps in distinct colors, or open the Cluster report and Contributing studies accordions below.'],
   ],
   abstract: SCREENING_TOUR,
