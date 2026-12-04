@@ -67,17 +67,26 @@ description: Export a review's verified, selected coordinates as a NiMADS studys
    it opens and a browser with WebGL 2.
 
 5. **Show it to the user.**
-   - **With an artifact tool** (in Claude, the Artifact tool), publish it as an
-     artifact, so the user gets a private link they can open anywhere and share when
-     they choose. Write the artifact form, then publish that file:
+   - **On the user's own machine, open `results/report.html` in their default browser**
+     (`xdg-open`, `open` or `start`, or Python's `webbrowser`). Prefer it to any browser
+     pane or viewer built into the agent: the brain viewer needs WebGL 2, which embedded
+     viewers often turn off, and then the viewer box stays dark. If you can't open a
+     browser from here, give the user the file's full path to open.
+   - **With an artifact tool** (in Claude, the Artifact tool), also publish it as an
+     artifact, so the user gets a private link they can share when they choose. In a
+     cloud session it is the only way to see the page. Tell the user, in one line, that
+     if the viewer stays dark they should open the page in their own browser: the page
+     says which of NiiVue or WebGL 2 is missing. Write the artifact form, then publish
+     that file:
      ```bash
      PYTHON SKILLS/cbma-nimare/scripts/report.py REVIEW --artifact
      ```
      It writes `REVIEW/results/report_artifact.html`: the same page without the
      document wrapper, which the Artifact tool adds. Give it a one-sentence
      description, such as the review's question and its maps.
-   - **Otherwise,** open `results/report.html` in the user's browser, or give them
-     its path.
+   - **Don't patch the published page.** If the viewer fails, the fix belongs in the
+     package's `assets/report.html`: tell the user, and leave the page as `report.py`
+     wrote it.
 
 ## Checks before interpreting results
 
@@ -87,5 +96,7 @@ description: Export a review's verified, selected coordinates as a NiMADS studys
 - **Repeated samples:** a study contributing many analyses to one target
   over-weights it in some estimators. Report the maximum number of analyses per
   study for each target.
-- **Uninterpretable results:** if a map is empty or implausible, look at the
-  analyses behind it before trusting or dismissing it.
+- **Empty maps:** if a target's map has no significant voxels, say so, and check the
+  analyses behind it for a selection problem before reporting it. Report what the maps
+  show as counts and coordinates; don't judge whether the results are plausible or
+  expected unless the user asks for your interpretation.

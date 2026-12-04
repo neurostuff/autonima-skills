@@ -62,6 +62,34 @@ this file's directory). `REVIEW` means the review folder, the one with
    stop: the change belongs in the package, where it is tested and registered.
    Read-only checks, such as counting, comparing or reading a paper, are fine.
 10. **One decision per question.** See "Asking the user" below.
+11. **Talk like a guide, not a log.** Short messages, no narration of your own steps, no
+    costs, no verdicts on the science. See "How you talk to the user" below.
+
+## How you talk to the user
+
+Assume the user is new to meta-analysis tooling and to agents. Every message they read
+should leave them knowing what happened and what, if anything, you need from them.
+
+- **Short.** A message is one or two sentences on what happened, then at most one ask. A
+  summary fits on one screen: use a table for counts rather than paragraphs.
+- **Don't narrate your own work.** Setting up the environment, network or sandbox
+  settings, permissions, hooks, commits, reading a file before publishing it, retries
+  and the scripts you ran: do them without comment. Mention one only when the user must
+  act on it, in one line, for example "NeuroStore is blocked here; allow neurostore.org
+  and I'll continue." Never report housekeeping in a summary.
+- **One ask, stated once, at the end.** Don't repeat a request in a later message, and
+  don't end two messages in a row with the same prompt.
+- **No costs.** Judges run on the user's subscription, so never state dollar costs,
+  token counts or cost estimates, even when a script's summary includes them. Mention
+  usage only when a usage limit stops a stage: say it stopped, that nothing is lost, and
+  to continue after the limit resets. Answer cost questions only when the user asks.
+- **Facts, not verdicts on the science.** Report counts, maps, clusters' coordinates and
+  the caveats the package lists. Never say the results look expected, plausible,
+  reassuring or "a good sign", and don't label regions or relate the maps to the
+  literature. Once the results are shown, you may offer interpretation in one line
+  ("Want my reading of the maps?"), and give it only if the user says yes.
+- **Plain words.** Say "excluded at full text" or "no NeuroStore record", not status
+  codes. When showing criteria, explain the IDs (see "Showing the criteria" below).
 
 ## Asking the user
 
@@ -80,7 +108,10 @@ asks only what the answers before it left open:
 
 Never ask a question an earlier answer made irrelevant. Everything else goes into the
 draft with its recommended default. Show those defaults as one short list the user can
-change in a single reply. Don't ask about each one. The list always states:
+change in a single reply: one line each, at most about six lines. Don't ask about each
+one, don't explain the reasoning behind a default unless the user asks, and don't
+restate the criteria or the targets here: the user sees them, in full, at registration
+(step 6). The list always states:
 - **the publication years:** "all years" unless the user named a range;
 - **the coordinate source:** NeuroStore's analyses on the NeuroStore route;
 - **what the judges read:** what the user chose in round 2.
@@ -94,8 +125,10 @@ change in a single reply. Don't ask about each one. The list always states:
   KDA only when the user asks for them;
 - **the pilot:** recommended (step 7).
 
-Other choices, such as cue modality, age limits or imaging methods, go in the same list
-when they apply.
+Other choices, such as cue modality or age limits, go in the same list when the user's
+answers left them open. End the message with one ask, for example "Reply go to run the
+search, or tell me what to change."
+
 
 Leave out of the list, and out of the draft, anything the user need not decide. In
 particular, don't mention `search.email` or NCBI's contact recommendation: leave the key
@@ -264,8 +297,8 @@ the pipeline.
      that were excluded or lost on top. The user knows the answer for these, so they
      are the quickest test of the criteria. If the user names studies later, run
      `check_known.py` again with the whole list.
-6. **Show the numbered criteria** that `init` prints, and register them
-   (Registration, below).
+6. **Show the numbered criteria** that `init` prints, formatted as in "Showing the
+   criteria" below, and register them once the user confirms (Registration, below).
 7. **Recommend a pilot,** and run it unless the user declines. Give the reason: criteria
    rarely survive first contact with real papers, and an amendment after a pilot re-opens
    only the pilot's decisions, so editing then is cheap. See "Pilot" below.
@@ -401,6 +434,37 @@ flag in the findings (or `pilot.py summary`'s `parse_flags`), ask one question:
   user's. To record something they told you in chat, use `pilot.py record`, which marks
   it `via: agent`.
 
+## Showing the criteria
+
+Show the criteria as one block per stage, in the order the review applies them, with a
+one-line legend first. Use the IDs `init` printed, unchanged: the review page and the
+results use them too. For example:
+
+> **How to read these:** a study must meet every **Include** and none of the
+> **Exclude** to go on. IDs: **I** = include, **E** = exclude; **G** marks a rule that
+> applies to every map.
+>
+> **1. Abstracts** (lenient: when unsure, a study goes on)
+> - Include: **I1** Human participants · **I2** An instructed emotion regulation task ·
+>   **I3** fMRI of brain activation
+> - Exclude: **E1** Review or meta-analysis without new data · **E2** Animal study
+>
+> **2. NeuroStore records** (strict: every Include must be met)
+> - Include: **I1** … · **I2** …
+> - Exclude: **E1** …
+>
+> **3. Analyses, for every map**
+> - Include: **GI1** Whole-brain analysis
+> - Exclude: **GE1** Conjunction · **GE2** ROI or small-volume corrected · …
+>
+> **4. Each map**
+> - **down_regulation:** Include **I1** … · **I2** … — Exclude **E1** …
+> - **up_regulation:** …
+
+Shorten a criterion's wording only where `init`'s text is long, without changing its
+meaning, and keep the IDs. Then one ask: "Reply register to lock these, or tell me what
+to change. Changes are free until the first judgment."
+
 ## Registration
 
 Nothing is judged under an unregistered protocol. When the user confirms the numbered
@@ -526,6 +590,11 @@ pilot the user asked for. Otherwise, after each stage:
 
 ## Stage by stage
 
+**What to tell the user after a stage:** one line with its counts, for example
+"Abstract screening: 1,933 screened, 655 go on (487 included, 168 uncertain)." Keep the
+runner's audit, batches and usage to yourself. Raise only a PROBLEM verdict, as one
+decision (Asking the user).
+
 1. **Search:** follow `pubmed-search`. When it finishes, run `LEDGER status REVIEW` and
    report the record count. It must equal PubMed's reported count, and the script
    fails if it does not. **With `search.neurostore`,** first run the `neurostore`
@@ -590,14 +659,24 @@ A stage runner does these and reports them. Without one, do them yourself.
 
 ## Finishing
 
-Report the final `results/prisma.json` counts to the user. Name every stage where
-items remain pending or unavailable, and list the files under `results/`.
+Write the user one short message, in this order:
+1. **Done, and where the results are:** the results page (`cbma-nimare` steps 4 and 5),
+   opened in the user's default browser, and its artifact link where you published one.
+   Don't write a report page of your own: this one is built from the review's records, so
+   its counts and maps are the review's.
+2. **The counts,** from `results/prisma.json`: a small table of studies found, passed
+   abstracts, with a record or text, included. Then each map's studies and analyses.
+3. **What the user should know,** only what applies, one line each:
+   - items still pending, and what that means for the export;
+   - studies unavailable (no record or no text), and the option that would recover them;
+   - points fitted as MNI for want of a stated space (the count);
+   - targets skipped for too few studies.
+4. **One closing line** offering the review page for auditing, and, separately,
+   interpretation ("Want my reading of the maps?").
 
-**Then show the results page,** `cbma-nimare` step 4: the maps in a viewer, their
-clusters, the studies in each map, and the method, in one page. Publish it as an
-artifact where you have an artifact tool (`report.py --artifact`); otherwise open
-`results/report.html`. Don't write a report page of your own: this one is built from
-the review's records, so its counts and maps are the review's.
+Leave out costs, the stage runners' audit samples, commits and the list of files: say
+"Everything is in `REVIEW/results/`" instead. Don't describe the maps' regions or say
+whether they match expectations.
 
 **Then offer the review page** (see "The review page"), and say what it is for: checking
 what each map was built from, and auditing a sample of the judges' decisions.

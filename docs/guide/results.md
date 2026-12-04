@@ -47,7 +47,7 @@ This builds `results/report.html`, a single self-contained HTML page you can ope
 
 All maps, templates, and fonts are embedded directly in the HTML file; only the NiiVue viewer library loads from `cdn.jsdelivr.net`, so you'll need an internet connection on first open and a browser with WebGL 2. Pass `--map uncorrected` if you'd like the page to open on the uncorrected z-map first.
 
-In Claude, the agent can also run `report.py --artifact` (writing `results/report_artifact.html`) and publish it as a private Claude Artifact with a shareable link. In other harnesses, it opens `results/report.html` locally.
+The agent opens `results/report.html` in your default browser. Use that rather than a browser pane built into your agent: the brain viewer needs WebGL 2, which built-in panes often turn off. In Claude, the agent can also run `report.py --artifact` (writing `results/report_artifact.html`) and publish it as a private Claude Artifact with a shareable link; in a cloud session that is the only way to see the page. If the viewer box stays dark, the page says why (NiiVue blocked, or no WebGL 2): open the file in your own browser.
 
 ## What to report
 
