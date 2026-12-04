@@ -134,7 +134,7 @@ prints the `python` path to use. If it exits 2 (`needs_uv: true`), ask the user 
 installing `uv`. Never install packages into the system Python, and never run
 `pip install` without asking the user.
 
-If `REVIEW/review.yaml` exists, run `LEDGER init REVIEW` and continue from
+If the user didn't name a subfolder for the review, pick a short topic slug inside the workspace (for example `./emotion_regulation`) and create it rather than placing `review.yaml` directly in the workspace root. If `REVIEW/review.yaml` exists, run `LEDGER init REVIEW` and continue from
 `LEDGER status REVIEW`. Otherwise plan the review with the user, in this order:
 
 Keep each option to a line or two: a new user should be able to answer without knowing
